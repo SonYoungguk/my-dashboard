@@ -83,7 +83,6 @@
   <div class="neis-state" id="neisState"></div>
 
   <!-- 내 설정 -->
-  <button type="button" class="set-btn" id="setBtn" title="이름 · 공유코드 · 바로가기 설정">⚙ 내 설정</button>
   <dialog class="ev-dialog set-dialog" id="setDialog">
     <div class="ev-head">
       <h3>내 설정</h3>
@@ -95,10 +94,20 @@
         <input type="text" id="setName" maxlength="20" placeholder="학교 시간표에 적힌 이름 그대로 (예: 김민수)"></label>
       <label class="set-row"><span>공유코드</span>
         <input type="text" id="setCode" maxlength="60" placeholder="관리자 선생님께 받은 코드"></label>
-      <details class="set-more">
-        <summary>바로가기 주소 (선택)</summary>
-        <label class="set-row"><span>업무포털</span><input type="url" id="setLink1" placeholder="https://..."></label>
-        <label class="set-row"><span>교육연수원</span><input type="url" id="setLink2" placeholder="https://..."></label>
+      <details class="set-more" id="setLinksBox">
+        <summary>바로가기 버튼</summary>
+        <div class="set-list" id="setLinks"></div>
+        <button type="button" class="set-add" id="setAddLink">+ 바로가기 추가</button>
+      </details>
+      <details class="set-more" id="setDdaysBox">
+        <summary>D-day</summary>
+        <div class="set-list" id="setDdays"></div>
+        <button type="button" class="set-add" id="setAddDday">+ D-day 추가</button>
+      </details>
+      <details class="set-more" id="setViewBox">
+        <summary>화면</summary>
+        <label class="set-check"><input type="checkbox" id="setMeal"> 급식 칸 보이기</label>
+        <label class="set-check"><input type="checkbox" id="setAllergy"> 급식 메뉴 옆에 알레르기 번호 보이기</label>
       </details>
       <details class="set-more" id="setAdminBox">
         <summary>관리자용 (관리자 선생님만)</summary>

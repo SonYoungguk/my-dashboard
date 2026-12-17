@@ -1,5 +1,5 @@
 /* =====================================================================
-   대시보드 동작 코드 — 고칠 필요 없습니다. 내 정보는 화면의 ⚙ 내 설정(또는 data.js)에서 고치세요.
+   대시보드 동작 코드 — 고칠 필요 없습니다. 내 정보는 화면의 ⚙ 설정(또는 data.js)에서 고치세요.
    ===================================================================== */
 "use strict";
 
@@ -12,17 +12,22 @@
     showDataError();
     return;
   }
-  /* ---------- 내 설정 (화면의 ⚙ 내 설정에서 저장 → data.js·share.js보다 먼저 씀) ---------- */
+  /* ---------- 내 설정 (화면의 ⚙ 설정에서 저장 → data.js·share.js보다 먼저 씀) ---------- */
   const SET_KEY = "dashboard.settings";
-  // 웹 주소로 열었을 때(share.js 없이 server.js만 있을 때)는 안내 문구를 "⚙ 내 설정" 기준으로
+  // 웹 주소로 열었을 때(share.js 없이 server.js만 있을 때)는 안내 문구를 "⚙ 설정" 기준으로
   const WEB = typeof SERVER !== "undefined" && typeof SHARE === "undefined";
-  const NAME_WHERE = WEB ? "⚙ 내 설정의 이름" : "data.js의 teacherName";
+  const NAME_WHERE = WEB ? "⚙ 설정의 이름" : "data.js의 teacherName";
   let USER = {};
   try { USER = JSON.parse(localStorage.getItem(SET_KEY) || "{}") || {}; } catch (e) { USER = {}; }
   if (USER.name) MY.teacherName = USER.name;
-  if (USER.links) {
+  if (Array.isArray(USER.shortcuts)) {
+    MY.shortcuts = USER.shortcuts;
+  } else if (USER.links) {   // 예전 설정(업무포털·교육연수원 주소만 저장) 이어 쓰기
     MY.shortcuts = (MY.shortcuts || []).map((x) => (USER.links[x.name] ? Object.assign({}, x, { url: USER.links[x.name] }) : x));
   }
+  if (Array.isArray(USER.ddays)) SCHOOL.ddays = USER.ddays;
+  if (typeof USER.showMeal === "boolean") SCHOOL.showMeal = USER.showMeal;
+  if (typeof USER.showAllergy === "boolean") SCHOOL.showAllergy = USER.showAllergy;
   const NEIS_CFG = Object.assign({ apiKey: "", officeCode: "C10" }, typeof NEIS !== "undefined" ? NEIS : {});
   if (USER.apiKey) NEIS_CFG.apiKey = USER.apiKey;
   const HAS_KEY = !!String(NEIS_CFG.apiKey || "").trim();
@@ -164,7 +169,7 @@
       case "break":   main = "쉬는 시간"; sub = `${PERIODS[slot.next].name} 시작까지 ${fmtDur(slot.left)}`; break;
       case "lunch":   main = "점심시간"; sub = `${PERIODS[slot.next].name} 시작까지 ${fmtDur(slot.left)}`; break;
       case "after":   main = "방과 후"; sub = "오늘 수업이 모두 끝났습니다"; break;
-      default:        main = "교시 정보 없음"; sub = WEB ? "⚙ 내 설정에서 공유코드를 확인하세요" : "data.js의 periods를 확인하세요";
+      default:        main = "교시 정보 없음"; sub = WEB ? "⚙ 설정에서 공유코드를 확인하세요" : "data.js의 periods를 확인하세요";
     }
     box.classList.toggle("off", !!holiday || ["weekend", "after", "none"].includes(slot.type));
     $("statusMain").textContent = main;
@@ -351,7 +356,7 @@
     box.textContent = "";
     $("mealNote").textContent = "";
     if (!HAS_KEY && !SHARE_ON) {
-      box.appendChild(el("div", "meal-empty", WEB ? "⚙ 내 설정에 공유코드를 넣으면 급식이 보입니다." : "data.js에 나이스 인증키를 넣으면 급식이 보입니다."));
+      box.appendChild(el("div", "meal-empty", WEB ? "⚙ 설정에 공유코드를 넣으면 급식이 보입니다." : "data.js에 나이스 인증키를 넣으면 급식이 보입니다."));
       return;
     }
     if (state.mealDays === null) {
@@ -484,15 +489,22 @@
       } else {
         a.href = "#";
         a.className = "disabled";
-        a.title = WEB ? "⚙ 내 설정 → 바로가기 주소에 넣어 주세요" : "data.js의 shortcuts에 주소를 넣어 주세요";
+        a.title = WEB ? "바로가기 줄 끝의 ⚙ 설정에서 주소를 넣어 주세요" : "data.js의 shortcuts에 주소를 넣어 주세요";
         a.addEventListener("click", (e) => {
           e.preventDefault();
-          alert(WEB ? `'${s.name}' 주소가 아직 없습니다.\n화면 왼쪽 아래 ⚙ 내 설정 → 바로가기 주소에 넣어 주세요.`
+          alert(WEB ? `'${s.name}' 주소가 아직 없습니다.\n바로가기 줄 끝의 ⚙ 설정에서 주소를 넣어 주세요.`
                     : `'${s.name}' 주소가 아직 없습니다.\ndata.js 파일의 shortcuts 부분에 주소를 넣어 주세요.`);
         });
       }
       nav.appendChild(a);
     });
+    const sb = el("button", "set-link");
+    sb.type = "button";
+    sb.appendChild(el("span", "ic", "⚙"));
+    sb.appendChild(document.createTextNode("설정"));
+    sb.title = "이름 · 공유코드 · 바로가기 · D-day · 화면 설정";
+    sb.addEventListener("click", () => openSettings(false));
+    nav.appendChild(sb);
   }
 
   /* =================================================================
@@ -1079,7 +1091,7 @@
 
   function friendlyNeisError(r) {
     const code = r.CODE || "";
-    if (code === "ERROR-290") return WEB ? "인증키가 맞지 않습니다. ⚙ 내 설정 → 관리자용의 나이스 인증키를 확인하세요" : "인증키가 맞지 않습니다. data.js의 apiKey에 발급받은 키를 정확히 붙여 넣었는지 확인하세요";
+    if (code === "ERROR-290") return WEB ? "인증키가 맞지 않습니다. ⚙ 설정 → 관리자용의 나이스 인증키를 확인하세요" : "인증키가 맞지 않습니다. data.js의 apiKey에 발급받은 키를 정확히 붙여 넣었는지 확인하세요";
     if (code === "ERROR-337") return "오늘 나이스 조회 한도를 넘었습니다. 내일 다시 됩니다";
     return (r.MESSAGE || code) + (code ? ` (${code})` : "");
   }
@@ -1111,7 +1123,7 @@
   async function findSchool() {
     const nm = String(USER.schoolName || SCHOOL.name || (srv.settings && srv.settings.schoolName) || "").trim();
     const code = NEIS_CFG.schoolCode || (!USER.schoolName && srv.settings && srv.settings.schoolCode) || "";
-    if (!code && !nm) throw new Error("학교 이름이 없습니다. ⚙ 내 설정 → 관리자용에서 학교 이름을 적어 주세요");
+    if (!code && !nm) throw new Error("학교 이름이 없습니다. ⚙ 설정 → 관리자용에서 학교 이름을 적어 주세요");
     const params = code ? { SD_SCHUL_CODE: code } : { SCHUL_NM: nm };
     const key = "school:" + (NEIS_CFG.officeCode || "C10") + ":" + (code || nm);
     const { data } = await cached(key, 60 * 24 * 7, async () => {
@@ -1232,62 +1244,128 @@
   setInterval(loadNeis, 3 * 60 * 60 * 1000);   // 3시간마다 나이스 다시 확인
   startShare();   // 공유 일정 연결
 
-  /* ---------- ⚙ 내 설정 창 ---------- */
+  /* ---------- ⚙ 설정 창 ---------- */
   const setDlg = $("setDialog");
   const SET_READY = NAME_OK && SHARE_ON;
+  const MAX_LINKS = 8, MAX_DDAYS = 4;
   function setMsg(t) { $("setMsg").textContent = t || ""; $("setMsg").hidden = !t; }
+
+  function linkRow(name, url) {
+    const row = el("div", "set-item");
+    const n = el("input"); n.type = "text"; n.className = "si-name"; n.placeholder = "버튼 이름"; n.maxLength = 12; n.value = name || "";
+    const u = el("input"); u.type = "url"; u.className = "si-url"; u.placeholder = "https://..."; u.value = url || "";
+    const x = el("button", "si-del", "×"); x.type = "button"; x.title = "지우기";
+    x.addEventListener("click", () => { row.remove(); updateAddButtons(); });
+    row.append(n, u, x);
+    return row;
+  }
+  function ddayRow(d) {
+    const row = el("div", "set-item");
+    const n = el("input"); n.type = "text"; n.className = "si-name"; n.placeholder = "이름 (예: 겨울방학)"; n.maxLength = 12; n.value = d.title || "";
+    const t = el("input"); t.type = "date"; t.className = "si-date"; t.value = d.date || "";
+    const x = el("button", "si-del", "×"); x.type = "button"; x.title = "지우기";
+    x.addEventListener("click", () => { row.remove(); updateAddButtons(); });
+    if (d.findInNeis) row.dataset.find = d.findInNeis;   // 학교 일정에서 날짜를 자동으로 찾는 항목
+    row.dataset.orig = d.title || "";
+    row.append(n, t, x);
+    return row;
+  }
+  function updateAddButtons() {
+    $("setAddLink").hidden = $("setLinks").children.length >= MAX_LINKS;
+    $("setAddDday").hidden = $("setDdays").children.length >= MAX_DDAYS;
+  }
+  $("setAddLink").addEventListener("click", () => { $("setLinks").appendChild(linkRow("", "")); updateAddButtons(); $("setLinks").lastChild.querySelector("input").focus(); });
+  $("setAddDday").addEventListener("click", () => { $("setDdays").appendChild(ddayRow({})); updateAddButtons(); $("setDdays").lastChild.querySelector("input").focus(); });
+
   function openSettings(first) {
     $("setName").value = USER.name || (NAME_OK ? MY_NAME : "");
     $("setCode").value = USER.code || ROOM || "";
-    $("setLink1").value = (USER.links && USER.links["업무포털"]) || "";
-    $("setLink2").value = (USER.links && USER.links["교육연수원"]) || "";
+    $("setLinks").textContent = "";
+    (MY.shortcuts || []).forEach((x) => $("setLinks").appendChild(linkRow(x.name, x.url)));
+    $("setDdays").textContent = "";
+    // D-day: 지금 화면에 보이는 날짜(학교 일정에서 찾은 날짜 포함)로 채움
+    const today = ymd(new Date());
+    (SCHOOL.ddays || []).forEach((x) => {
+      let date = x.date || "";
+      if (x.findInNeis) {
+        const hit = mergedEvents().concat(state.neisEvents || []).find((e) => e.date >= today && e.title.includes(x.findInNeis));
+        if (hit) date = hit.date;
+      }
+      $("setDdays").appendChild(ddayRow({ title: x.title, date, findInNeis: x.findInNeis }));
+    });
+    updateAddButtons();
+    $("setMeal").checked = SCHOOL.showMeal !== false;
+    $("setAllergy").checked = !!SCHOOL.showAllergy;
     $("setSchool").value = USER.schoolName || "";
     $("setKey").value = USER.apiKey || "";
     $("setAdmin").checked = !!USER.admin;
-    $("setAdminBox").open = !!(USER.admin || USER.apiKey);
+    $("setAdminBox").open = !first && !!(USER.admin || USER.apiKey);
+    ["setLinksBox", "setDdaysBox", "setViewBox"].forEach((id) => { $(id).open = !first; });
     $("setIntro").textContent = first
       ? "처음 한 번만 적으면 이 컴퓨터가 기억합니다. 이름은 학교 시간표에 적힌 그대로 적어 주세요."
-      : "바꾼 뒤 저장하면 화면이 새로 열립니다.";
+      : "바꾼 뒤 [저장]을 누르면 화면에 바로 반영됩니다. (이 컴퓨터에만 저장)";
     $("setClose").hidden = !!first;
+    delete $("setForm").dataset.warned;
     setMsg("");
     if (typeof setDlg.showModal === "function") setDlg.showModal(); else setDlg.setAttribute("open", "");
-    setTimeout(() => $(first || !$("setName").value ? "setName" : "setCode").focus(), 0);
+    setTimeout(() => { if (first || !$("setName").value) $("setName").focus(); }, 0);
   }
-  $("setBtn").addEventListener("click", () => openSettings(false));
-  $("setClose").addEventListener("click", () => { if (typeof setDlg.close === "function") setDlg.close(); else setDlg.removeAttribute("open"); });
+  function closeSettings() { if (typeof setDlg.close === "function") setDlg.close(); else setDlg.removeAttribute("open"); }
+  $("setClose").addEventListener("click", closeSettings);
   setDlg.addEventListener("cancel", (e) => { if (!SET_READY) e.preventDefault(); });   // 처음 설정은 Esc로 닫지 않음
+
   $("setForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const name = $("setName").value.trim();
     const code = $("setCode").value.trim();
     if (!name || name.length > 20) { setMsg("이름을 적어 주세요."); $("setName").focus(); return; }
     if (code.length < 8) { setMsg("공유코드를 정확히 적어 주세요. (관리자 선생님께 받은 코드)"); $("setCode").focus(); return; }
-    const base = SH_BASE;
-    if (!base || typeof supabase === "undefined") { setMsg("공유 서버 설정을 찾지 못했습니다."); return; }
-    // 공유코드 확인
-    $("setSave").disabled = true;
-    $("setSave").textContent = "확인 중…";
-    let res;
-    try {
-      const c = supabase.createClient(String(base.url).trim(), String(base.key).trim(), { auth: { persistSession: false, autoRefreshToken: false } });
-      res = await c.rpc("get_all", { p_room: code, p_name: name });
-    } catch (err) { res = { error: err }; }
-    $("setSave").disabled = false;
-    $("setSave").textContent = "저장";
-    if (res.error) { setMsg("공유 서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요."); return; }
-    const d = res.data || {};
-    const known = (d.school && d.school.length) || d.admin || (d.settings && d.settings.periods);
-    if (!known && !$("setAdmin").checked) { setMsg("이 공유코드로 등록된 학교가 없습니다. 코드를 다시 확인해 주세요."); $("setCode").focus(); return; }
-    if (!d.timetable && !$("setForm").dataset.warned) {
-      $("setForm").dataset.warned = "1";
-      setMsg(`시간표에서 '${name}' 이름을 찾지 못했습니다. 시간표에 적힌 이름과 똑같은지(띄어쓰기 포함) 확인해 주세요.\n이대로 쓰려면 [저장]을 한 번 더 누르세요.`);
-      return;
+
+    // 바로가기 · D-day 정리
+    const shortcuts = [];
+    for (const row of $("setLinks").children) {
+      const n = row.querySelector(".si-name").value.trim(), u = row.querySelector(".si-url").value.trim();
+      if (!n && !u) continue;
+      if (!n) { setMsg("바로가기 버튼 이름을 적어 주세요."); $("setLinksBox").open = true; row.querySelector(".si-name").focus(); return; }
+      if (u && !/^https?:\/\//i.test(u)) { setMsg(`'${n}' 주소는 https:// 로 시작해야 합니다.`); $("setLinksBox").open = true; row.querySelector(".si-url").focus(); return; }
+      shortcuts.push({ name: n, url: u });
     }
-    const links = {};
-    const l1 = $("setLink1").value.trim(), l2 = $("setLink2").value.trim();
-    if (/^https?:\/\//i.test(l1)) links["업무포털"] = l1;
-    if (/^https?:\/\//i.test(l2)) links["교육연수원"] = l2;
-    const next = { name, code, links };
+    const ddays = [];
+    for (const row of $("setDdays").children) {
+      const n = row.querySelector(".si-name").value.trim(), d = row.querySelector(".si-date").value;
+      if (!n && !d) continue;
+      if (!n || !parseDate(d)) { setMsg("D-day는 이름과 날짜를 모두 적어 주세요."); $("setDdaysBox").open = true; return; }
+      const item = { title: n, date: d };
+      if (row.dataset.find && row.dataset.orig === n) item.findInNeis = row.dataset.find;
+      ddays.push(item);
+    }
+
+    // 이름·공유코드가 바뀌었을 때만 서버에서 확인
+    const changed = !(SET_READY && code === ROOM && name === MY_NAME);
+    if (changed) {
+      const base = SH_BASE;
+      if (!base || typeof supabase === "undefined") { setMsg("공유 서버 설정을 찾지 못했습니다."); return; }
+      $("setSave").disabled = true;
+      $("setSave").textContent = "확인 중…";
+      let res;
+      try {
+        const c = supabase.createClient(String(base.url).trim(), String(base.key).trim(), { auth: { persistSession: false, autoRefreshToken: false } });
+        res = await c.rpc("get_all", { p_room: code, p_name: name });
+      } catch (err) { res = { error: err }; }
+      $("setSave").disabled = false;
+      $("setSave").textContent = "저장";
+      if (res.error) { setMsg("공유 서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요."); return; }
+      const d = res.data || {};
+      const known = (d.school && d.school.length) || d.admin || (d.settings && d.settings.periods);
+      if (!known && !$("setAdmin").checked) { setMsg("이 공유코드로 등록된 학교가 없습니다. 코드를 다시 확인해 주세요."); $("setCode").focus(); return; }
+      if (!d.timetable && !$("setForm").dataset.warned) {
+        $("setForm").dataset.warned = "1";
+        setMsg(`시간표에서 '${name}' 이름을 찾지 못했습니다. 시간표에 적힌 이름과 똑같은지(띄어쓰기 포함) 확인해 주세요.\n이대로 쓰려면 [저장]을 한 번 더 누르세요.`);
+        return;
+      }
+    }
+
+    const next = { name, code, shortcuts, ddays, showMeal: $("setMeal").checked, showAllergy: $("setAllergy").checked };
     const school = $("setSchool").value.trim(), key = $("setKey").value.trim();
     if (school) next.schoolName = school;
     if (key) next.apiKey = key;

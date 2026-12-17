@@ -506,12 +506,7 @@ body {
 .ev-share input[type="checkbox"] { width: 1.05rem; height: 1.05rem; accent-color: var(--danger); }
 
 /* ---------- ⚙ 내 설정 ---------- */
-.set-btn {
-  position: fixed; left: 0.6rem; bottom: 0.25rem; z-index: 5;
-  font: inherit; font-size: 0.7rem; color: var(--muted); background: none; border: none; cursor: pointer; opacity: 0.75;
-}
-.set-btn:hover { opacity: 1; color: var(--accent); }
-.set-dialog { width: min(34rem, 92vw); }
+.set-dialog { width: min(38rem, 94vw); max-height: 92vh; overflow-y: auto; }
 .set-intro { font-size: 0.88rem; color: var(--muted); margin: 0.2rem 0 0.8rem; }
 .set-row { display: flex; align-items: center; gap: 0.7rem; margin-top: 0.55rem; font-size: 0.92rem; }
 .set-row span { flex: none; width: 6.5rem; color: var(--text); font-weight: 600; }
@@ -528,3 +523,35 @@ body {
   background: var(--accent); color: #fff; cursor: pointer;
 }
 .set-actions button:disabled { opacity: 0.6; cursor: default; }
+
+/* 바로가기 줄 끝의 ⚙ 설정 버튼 */
+.shortcuts .set-link {
+  display: inline-flex; align-items: center; gap: 0.5rem;
+  font: inherit; font-size: 1.12rem; font-weight: 700; color: var(--muted);
+  padding: 0.6rem 1.15rem; border-radius: 0.7rem; cursor: pointer;
+  background: transparent; border: 1.5px dashed var(--line);
+}
+.shortcuts .set-link .ic {
+  width: 1.6rem; height: 1.6rem; display: inline-grid; place-items: center;
+  border-radius: 0.4rem; background: var(--accent-soft); color: var(--accent); font-size: 0.95rem;
+}
+.shortcuts .set-link:hover { color: var(--navy); border-color: var(--accent); background: var(--card); }
+
+/* 설정 창 — 바로가기 · D-day 목록 */
+.set-list { display: flex; flex-direction: column; gap: 0.4rem; margin-top: 0.55rem; }
+.set-item { display: flex; gap: 0.4rem; align-items: center; }
+.set-item input {
+  font: inherit; font-size: 0.9rem; padding: 0.38rem 0.55rem; min-width: 0;
+  border: 1px solid var(--line); border-radius: 0.45rem; background: #fafbfc; color: var(--text);
+}
+.set-item .si-name { width: 9.5rem; flex: none; }
+.set-item .si-url, .set-item .si-date { flex: 1; }
+.set-item .si-del {
+  flex: none; width: 1.9rem; height: 1.9rem; border: none; border-radius: 0.4rem;
+  background: none; color: var(--muted); font-size: 1.2rem; cursor: pointer;
+}
+.set-item .si-del:hover { background: var(--danger-soft); color: var(--danger); }
+.set-add {
+  margin-top: 0.45rem; font: inherit; font-size: 0.85rem; font-weight: 600; color: var(--accent);
+  background: var(--accent-soft); border: none; border-radius: 0.45rem; padding: 0.3rem 0.7rem; cursor: pointer;
+}

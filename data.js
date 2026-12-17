@@ -49,8 +49,8 @@ const MY = {
 
   // 바로가기 버튼 (클릭하면 새 탭으로 열립니다. 주소가 ""이면 흐리게 보입니다)
   shortcuts: [
-    { name: "업무포털",   url: "" },   // ← 업무포털 주소를 넣으면 버튼이 켜집니다
-    { name: "교육연수원", url: "" },   // ← 교육연수원 주소를 넣으면 버튼이 켜집니다
+    { name: "업무포털",   url: "https://pen.eduptl.kr/bpm_lgn_lg00_001.do" },
+    { name: "PENZ",       url: "https://www.penz.kr/" },
     { name: "Claude",     url: "https://claude.ai" },
     { name: "Google",     url: "https://www.google.com" },
     { name: "YouTube",    url: "https://www.youtube.com" },
