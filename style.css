@@ -504,3 +504,27 @@ body {
   background: #c9762c; color: #fff; cursor: pointer;
 }
 .ev-share input[type="checkbox"] { width: 1.05rem; height: 1.05rem; accent-color: var(--danger); }
+
+/* ---------- ⚙ 내 설정 ---------- */
+.set-btn {
+  position: fixed; left: 0.6rem; bottom: 0.25rem; z-index: 5;
+  font: inherit; font-size: 0.7rem; color: var(--muted); background: none; border: none; cursor: pointer; opacity: 0.75;
+}
+.set-btn:hover { opacity: 1; color: var(--accent); }
+.set-dialog { width: min(34rem, 92vw); }
+.set-intro { font-size: 0.88rem; color: var(--muted); margin: 0.2rem 0 0.8rem; }
+.set-row { display: flex; align-items: center; gap: 0.7rem; margin-top: 0.55rem; font-size: 0.92rem; }
+.set-row span { flex: none; width: 6.5rem; color: var(--text); font-weight: 600; }
+.set-row input {
+  flex: 1; min-width: 0; font: inherit; padding: 0.45rem 0.6rem;
+  border: 1px solid var(--line); border-radius: 0.5rem; background: #fafbfc; color: var(--text);
+}
+.set-more { margin-top: 0.8rem; font-size: 0.88rem; }
+.set-more summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.set-check { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.6rem; cursor: pointer; }
+.set-actions { display: flex; justify-content: flex-end; margin-top: 1rem; }
+.set-actions button {
+  font: inherit; font-weight: 700; padding: 0.45rem 1.4rem; border: none; border-radius: 0.5rem;
+  background: var(--accent); color: #fff; cursor: pointer;
+}
+.set-actions button:disabled { opacity: 0.6; cursor: default; }

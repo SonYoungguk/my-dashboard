@@ -82,6 +82,37 @@
   </footer>
   <div class="neis-state" id="neisState"></div>
 
+  <!-- 내 설정 -->
+  <button type="button" class="set-btn" id="setBtn" title="이름 · 공유코드 · 바로가기 설정">⚙ 내 설정</button>
+  <dialog class="ev-dialog set-dialog" id="setDialog">
+    <div class="ev-head">
+      <h3>내 설정</h3>
+      <button type="button" class="ev-x" id="setClose" title="닫기">×</button>
+    </div>
+    <p class="set-intro" id="setIntro">처음 한 번만 적으면 이 컴퓨터가 기억합니다.</p>
+    <form id="setForm" autocomplete="off">
+      <label class="set-row"><span>내 이름</span>
+        <input type="text" id="setName" maxlength="20" placeholder="학교 시간표에 적힌 이름 그대로 (예: 김민수)"></label>
+      <label class="set-row"><span>공유코드</span>
+        <input type="text" id="setCode" maxlength="60" placeholder="관리자 선생님께 받은 코드"></label>
+      <details class="set-more">
+        <summary>바로가기 주소 (선택)</summary>
+        <label class="set-row"><span>업무포털</span><input type="url" id="setLink1" placeholder="https://..."></label>
+        <label class="set-row"><span>교육연수원</span><input type="url" id="setLink2" placeholder="https://..."></label>
+      </details>
+      <details class="set-more" id="setAdminBox">
+        <summary>관리자용 (관리자 선생님만)</summary>
+        <label class="set-row"><span>학교 이름</span>
+          <input type="text" id="setSchool" placeholder="나이스에 등록된 이름 (예: 부산중학교)"></label>
+        <label class="set-row"><span>나이스 인증키</span>
+          <input type="password" id="setKey" placeholder="급식표를 받아 올리는 PC에만 넣습니다"></label>
+        <label class="set-check"><input type="checkbox" id="setAdmin"> 이 컴퓨터를 관리자 PC로 쓰기</label>
+      </details>
+      <p class="ev-msg" id="setMsg" hidden></p>
+      <div class="set-actions"><button type="submit" id="setSave">저장</button></div>
+    </form>
+  </dialog>
+
   <!-- 관리자 등록 (share.js에 admin: true 가 있는 PC에서만 보임) -->
   <div class="admin-bar" id="adminBar" hidden>
     <span id="adminMsg"></span>
@@ -123,6 +154,7 @@
 
   <script src="school.js"></script>
   <script src="data.js"></script>
+  <script src="server.js"></script>
   <script src="share.js"></script>
   <script src="vendor/supabase.js"></script>
   <script src="app.js"></script>
