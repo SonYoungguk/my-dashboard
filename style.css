@@ -38,8 +38,6 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-.num { font-variant-numeric: tabular-nums; }
-
 /* ===== 1. 상단 ===== */
 .top {
   display: grid;
@@ -148,19 +146,17 @@ body {
 
 /* ===== 오늘 급식 ===== */
 .meal-card { overflow: hidden; }
-.meal { flex: 1; min-height: 0; overflow: hidden; }
+.meal { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 0.5rem; }
 .meal-card .card-head { margin-bottom: 0.35rem; }
-.meal-row { display: flex; align-items: baseline; gap: 0.7rem; font-size: 1.1rem; line-height: 1.5; }
+.meal-row { display: flex; flex-direction: column; gap: 0.2rem; font-size: 1.1rem; line-height: 1.5; }
 .meal-row + .meal-row { margin-top: 0.25rem; }
 .meal-kind {
   flex: none; font-size: 0.78em; font-weight: 700; color: var(--accent);
   background: var(--accent-soft); border-radius: 0.4rem; padding: 0.05rem 0.45rem;
 }
 .meal-dishes { color: var(--text); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.2rem 1rem; }
-.meal-dishes .dish { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.meal-dishes .dish { font-size: 1.12rem; }
+.meal-dishes .dish { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.12rem; }
 .meal-dishes .dish::before { content: "·"; color: #b7c0ca; margin-right: 0.45rem; }
-.meal-row { flex-direction: column; gap: 0.2rem; }
 .meal-dishes .alg { font-size: 0.62em; color: var(--muted); margin-left: 0.15rem; vertical-align: super; }
 .meal-empty { color: var(--muted); font-size: 1rem; }
 
@@ -192,10 +188,12 @@ body {
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
+  cursor: pointer;
+  position: relative;
 }
 .cal-day.sat, .cal-day.sun { background: #f5f7f9; }
 .cal-day.past { opacity: 0.45; }
-.cal-head { display: flex; align-items: center; gap: 0.4rem; }
+.cal-head { display: flex; align-items: center; gap: 0.4rem; min-width: 0; }
 .cal-num { font-size: 1.05rem; font-weight: 700; color: var(--navy); font-variant-numeric: tabular-nums; }
 .cal-day.sat .cal-num { color: #5b7fa8; }
 .cal-day.sun .cal-num, .cal-day.off .cal-num { color: var(--danger); }
@@ -216,11 +214,7 @@ body {
 }
 .cal-ev.holiday { color: var(--danger); border-left-color: var(--danger); }
 /* 매주 반복되는 수업 표시(스포츠, 동아리 등)는 작고 흐리게 */
-.cal-head { min-width: 0; }
 .cal-minor { margin-left: auto; min-width: 0; font-size: 0.68rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* data.js에 직접 적은 일정은 점선 표시 */
-.cal-ev.manual { border-left-style: dotted; border-left-color: #9aa5b1; color: #4a5866; }
-.cal-ev.manual::after { content: " ✎"; font-size: 0.75em; color: #9aa5b1; }
 .cal-day.today {
   background: var(--accent-soft);
   border: 2px solid var(--accent);
@@ -377,26 +371,7 @@ body {
   box-shadow: 0 2px 8px rgba(0,0,0,0.15);
 }
 
-/* data.js 오류 안내 */
-.data-error {
-  position: fixed; inset: 0;
-  background: rgba(238,241,244,0.97);
-  display: grid; place-items: center;
-  z-index: 10;
-}
-.data-error div {
-  background: #fff;
-  border: 2px solid var(--danger);
-  border-radius: var(--radius);
-  padding: 2rem 2.5rem;
-  max-width: 40rem;
-  font-size: 1.2rem;
-  line-height: 1.6;
-}
-.data-error h1 { color: var(--danger); font-size: 1.6rem; margin-bottom: 0.6rem; }
-
 /* 급식: 오늘 + 내일 */
-.meal { display: flex; flex-direction: column; gap: 0.5rem; }
 .meal-day + .meal-day { border-top: 1px dashed var(--line); padding-top: 0.45rem; }
 .meal-day-head { display: flex; align-items: baseline; gap: 0.45rem; margin-bottom: 0.2rem; }
 .meal-day-label { font-size: 0.85rem; font-weight: 800; color: #fff; background: var(--accent); border-radius: 0.3rem; padding: 0.02rem 0.45rem; }
@@ -416,7 +391,6 @@ body {
 }
 .calendar-card .card-head .card-note { margin-left: auto; }
 .card-head .add-ev-btn:hover { background: var(--accent); color: #fff; }
-.cal-day { cursor: pointer; position: relative; }
 .cal-day:hover { border-color: var(--accent); }
 .cal-day:hover::after {
   content: "+"; position: absolute; right: 0.45rem; bottom: 0.2rem;
@@ -478,11 +452,6 @@ body {
 }
 .ev-share label { display: inline-flex; align-items: center; gap: 0.3rem; cursor: pointer; }
 .ev-share input[type="radio"] { width: 1.05rem; height: 1.05rem; accent-color: #c9762c; }
-.ev-share .ev-pin { margin-left: auto; color: var(--muted); }
-.ev-pin input {
-  width: 8.5rem; font: inherit; padding: 0.25rem 0.45rem;
-  border: 1px solid #d5dbe3; border-radius: 0.4rem;
-}
 .ev-msg {
   margin-top: 0.5rem; padding: 0.4rem 0.6rem; border-radius: 0.4rem;
   background: var(--danger-soft); color: var(--danger); font-size: 0.85rem; white-space: pre-line;
@@ -497,11 +466,9 @@ body {
   background: #fff7ee; border: 2px solid #c9762c; color: #7a4210;
   font-size: 0.9rem; font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,0.12);
 }
-.admin-bar form { display: flex; gap: 0.4rem; }
-.admin-bar input { width: 7rem; font: inherit; padding: 0.3rem 0.5rem; border: 1px solid #d9b48f; border-radius: 0.4rem; }
 .admin-bar button {
   font: inherit; padding: 0.3rem 0.8rem; border: none; border-radius: 0.4rem;
-  background: #c9762c; color: #fff; cursor: pointer;
+  background: #c9762c; color: #fff; cursor: pointer; white-space: nowrap;
 }
 .ev-share input[type="checkbox"] { width: 1.05rem; height: 1.05rem; accent-color: var(--danger); }
 
@@ -661,7 +628,6 @@ body {
 
   /* 창(일정 추가 · 설정) */
   .ev-dialog { width: 96vw; max-height: 92vh; overflow-y: auto; padding: 1rem; }
-  .ev-share .ev-pin { margin-left: 0; }
   .set-row { flex-wrap: wrap; gap: 0.3rem 0.7rem; }
   .set-row span { width: 100%; }
   .set-item .si-name { width: 6.5rem; }
@@ -692,7 +658,3 @@ body {
 .sm-btn:disabled { opacity: 0.5; }
 .set-btns { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.45rem; }
 .set-lock { margin-top: 0.6rem; background: #eef1f4; color: var(--muted); }
-.admin-bar #adminGo {
-  font: inherit; padding: 0.3rem 0.8rem; border: none; border-radius: 0.4rem;
-  background: #c9762c; color: #fff; cursor: pointer; white-space: nowrap;
-}

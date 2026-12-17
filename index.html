@@ -5,15 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>오늘의 대시보드</title>
   <link rel="stylesheet" href="style.css">
-  <script>
-    // data.js에 오타가 있을 때 몇 번째 줄인지 알려 주기 위한 장치
-    window.__dataError = null;
-    window.addEventListener("error", function (e) {
-      if (e.filename && e.filename.indexOf("data.js") !== -1) {
-        window.__dataError = { line: e.lineno, message: e.message };
-      }
-    });
-  </script>
 </head>
 <body>
 
@@ -187,7 +178,6 @@
         <label><input type="radio" name="evWho" value="mine"> 나만 보기</label>
         <label id="evWhoSchool" hidden><input type="radio" name="evWho" value="school"> 학교 일정(관리자)</label>
         <label id="evHolidayWrap" hidden><input type="checkbox" id="evHoliday"> 쉬는 날</label>
-        <label class="ev-pin" id="evPinWrap" hidden>내 비밀번호 <input type="password" id="evPin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="숫자 4자리"></label>
       </div>
       <div class="ev-row">
         <input type="text" id="evTitle" placeholder="일정 내용 입력 후 Enter" maxlength="60">
@@ -198,11 +188,7 @@
     <p class="ev-hint" id="evHint">하루짜리 일정은 "끝"을 비워 두세요. 내가 추가한 일정은 이 컴퓨터 브라우저에 저장되고, 달력에 초록색으로 보입니다.</p>
   </dialog>
 
-  <script src="school.js"></script>
-  <script src="data.js"></script>
-  <script src="server.js"></script>
-  <script src="share.js"></script>
-  <script src="vendor/supabase.js"></script>
+  <script src="config.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
