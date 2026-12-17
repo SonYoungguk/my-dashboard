@@ -668,3 +668,31 @@ body {
   .set-room .set-item { flex-wrap: wrap; }
   .set-room .set-item input { flex: 1 1 100%; }
 }
+
+/* 설정 창 — 관리자용 (선생님 목록) */
+.set-room.set-first { margin-top: 0.5rem; border-top: none; padding-top: 0; }
+.set-count { font-weight: 600; color: var(--muted); font-size: 0.85em; }
+.set-member {
+  display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;
+  padding: 0.35rem 0.55rem; border-radius: 0.45rem; background: #f7f9fb; font-size: 0.9rem;
+}
+.set-member.wait { background: #fff7ee; box-shadow: inset 3px 0 0 #c9762c; }
+.sm-name { font-weight: 700; min-width: 4.5rem; }
+.sm-tags { display: flex; gap: 0.25rem; flex-wrap: wrap; margin-right: auto; }
+.sm-tag { font-size: 0.72rem; font-weight: 700; padding: 0.05rem 0.4rem; border-radius: 0.3rem; background: #eef1f4; color: var(--muted); }
+.sm-tag.wait { background: #fbe3c9; color: #7a4210; }
+.sm-tag.adm { background: var(--accent-soft); color: var(--accent); }
+.sm-tag.warn { background: var(--danger-soft); color: var(--danger); }
+.sm-btn {
+  font: inherit; font-size: 0.8rem; font-weight: 700; padding: 0.2rem 0.6rem; border-radius: 0.4rem; cursor: pointer;
+  border: 1px solid var(--line); background: #fff; color: var(--text);
+}
+.sm-btn.ok { background: #2f8a6e; border-color: #2f8a6e; color: #fff; }
+.sm-btn.bad { color: var(--danger); }
+.sm-btn:disabled { opacity: 0.5; }
+.set-btns { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.45rem; }
+.set-lock { margin-top: 0.6rem; background: #eef1f4; color: var(--muted); }
+.admin-bar #adminGo {
+  font: inherit; padding: 0.3rem 0.8rem; border: none; border-radius: 0.4rem;
+  background: #c9762c; color: #fff; cursor: pointer; white-space: nowrap;
+}

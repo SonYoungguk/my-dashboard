@@ -45,8 +45,11 @@
   const NAME_OK = !!MY_NAME && MY_NAME !== "홍길동" && MY_NAME !== "이름";
   const SH_CACHE = "dashboard.shared.v2." + ROOM + "." + MY_NAME;
   const PIN_KEY = "dashboard.shared.pin." + ROOM + "." + MY_NAME;
+  const APW_KEY = "dashboard.shared.apw." + ROOM + "." + MY_NAME;     // 관리자 비밀번호 (관리자를 연 기기에만)
+  const APPLIED_KEY = "dashboard.shared.applied." + ROOM + "." + MY_NAME;
   // 공유 서버에서 받은 자료 (지난번 받은 것을 먼저 꺼내 씀)
-  const srv = { loaded: false, shared: [], school: [], meals: [], settings: {}, timetable: null, admin: null, at: "" };
+  const srv = { loaded: false, shared: [], school: [], meals: [], settings: {}, timetable: null, admin: null, at: "",
+    hasAdminPw: true, isAdmin: false, pending: 0 };
   try {
     const c = JSON.parse(localStorage.getItem(SH_CACHE) || "null");
     if (SHARE_ON && c && c.data) { Object.assign(srv, c.data); srv.loaded = true; srv.at = c.at || ""; }
@@ -578,15 +581,20 @@
      공유 서버 — share.js의 공유코드가 같은 선생님끼리 함께 봅니다
      (학교 학사일정 · 교사 시간표 · 급식 · 공유 일정. 쓰기는 이름 + 비밀번호 4자리로 확인)
      ================================================================= */
-  const share = { status: SHARE_ON ? "loading" : "off", client: null, channel: null, channelOk: false, loadOk: null, timer: null };
+  // share.auth: "" 정상 / "nopin" 비밀번호 없음 / "PENDING" 승인 대기 / "NOT_MEMBER" / "PIN_WRONG" / 잠김 안내 문구
+  const share = { status: SHARE_ON ? "loading" : "off", client: null, channel: null, channelOk: false, loadOk: null, timer: null, auth: "" };
   const sharedEvents = () => (SHARE_ON ? srv.shared || [] : []);
-  const isAdmin = () => IS_ADMIN_CFG && NAME_OK && srv.admin === MY_NAME && !!getPin();
-  function getPin() { try { return localStorage.getItem(PIN_KEY) || ""; } catch (e) { return ""; } }
-  function setPin(v) { try { if (v) localStorage.setItem(PIN_KEY, v); else localStorage.removeItem(PIN_KEY); } catch (e) { /* 무시 */ } }
+  const isAdmin = () => SHARE_ON && NAME_OK && !share.auth && !!getApw() && srv.isAdmin === true;
+  function store(key, v) { try { if (v) localStorage.setItem(key, v); else localStorage.removeItem(key); } catch (e) { /* 무시 */ } }
+  function load(key) { try { return localStorage.getItem(key) || ""; } catch (e) { return ""; } }
+  const getPin = () => load(PIN_KEY);
+  const setPin = (v) => store(PIN_KEY, v);
+  const getApw = () => load(APW_KEY);
+  const setApw = (v) => store(APW_KEY, v);
 
   function updateShareStatus() {
     if (!SHARE_ON) return;
-    share.status = share.moved ? "moved" : share.loadOk === false ? "bad" : share.loadOk && share.channelOk ? "live" : share.loadOk ? "poll" : "loading";
+    share.status = share.moved ? "moved" : share.auth ? "auth" : share.loadOk === false ? "bad" : share.loadOk && share.channelOk ? "live" : share.loadOk ? "poll" : "loading";
   }
   function shareStatusText() {
     if (!SHARE_ON) return null;
@@ -594,6 +602,9 @@
       case "live": return { text: "● 공유 실시간", tip: "다른 선생님이 넣은 공유 일정이 바로 나타납니다" };
       case "poll": return { text: "● 공유", tip: "실시간 연결을 다시 시도하는 중입니다. 그동안 5분마다 새 일정을 확인합니다" };
       case "moved": return { text: "○ 공유코드 바뀜", tip: "관리자 선생님께 새 공유코드를 받아 ⚙ 설정에 넣어 주세요" };
+      case "auth": return share.auth === "PENDING"
+        ? { text: "○ 승인 대기", tip: "관리자 선생님이 가입 신청을 승인하면 자동으로 열립니다" }
+        : { text: "○ 로그인 필요", tip: "⚙ 설정에서 이름·공유코드·비밀번호를 확인해 주세요" };
       case "bad": return { text: "○ 공유 연결 안 됨", tip: "인터넷 연결을 확인해 주세요." + (srv.at ? ` ${srv.at}에 받은 자료를 보여 주는 중` : "") };
       default: return { text: "○ 공유 연결 중", tip: "" };
     }
@@ -602,11 +613,15 @@
   async function loadShared() {
     if (!SHARE_ON) return;
     try {
-      const { data, error } = await share.client.rpc("get_all", { p_room: ROOM, p_name: MY_NAME });
+      if (!NAME_OK || !getPin()) {
+        share.auth = "nopin";
+        share.loadOk = true;
+        clearServerData();
+      } else {
+      const { data, error } = await share.client.rpc("get_all", { p_room: ROOM, p_name: MY_NAME, p_pin: getPin(), p_apw: getApw() || null });
       if (error) throw error;
       const d = data || {};
-      const empty = !(d.school && d.school.length) && !d.admin && !(d.settings && d.settings.periods);
-      if (empty && srv.loaded && ((srv.school && srv.school.length) || srv.admin)) {
+      if (d.ok === false && d.error === "NO_ROOM" && srv.loaded && ((srv.school && srv.school.length) || srv.admin)) {
         // 관리자가 공유코드를 바꾼 경우: 지난번 받은 자료는 그대로 두고 안내
         share.moved = true;
         share.loadOk = true;
@@ -615,6 +630,19 @@
         renderCalendar(new Date());
         return;
       }
+      if (d.ok === false) {
+        // 승인 대기 · 목록에 없음 · 비밀번호 틀림 · 잠김: 서버 자료는 보여 주지 않음
+        share.auth = d.error === "NO_ROOM" ? "NOT_MEMBER" : d.error || "NOT_MEMBER";
+        share.loadOk = true;
+        // 틀린 비밀번호로 계속 확인하면 잠기므로, 이 기기의 비밀번호는 지움 (⚙ 설정에서 다시 넣기)
+        if (d.error === "PIN_WRONG" || d.error === "PIN_RESET") setPin("");
+        clearServerData();
+      } else {
+      share.auth = "";
+      if (d.adminError === "APW_WRONG") setApw("");
+      srv.isAdmin = !!d.isAdmin;
+      srv.hasAdminPw = !!d.hasAdminPw;
+      srv.pending = d.pending || 0;
       srv.shared = d.shared || [];
       srv.school = d.school || [];
       srv.meals = d.meals || [];
@@ -629,6 +657,8 @@
         localStorage.setItem(SH_CACHE, JSON.stringify({ at: srv.at, data: {
           shared: srv.shared, school: srv.school, meals: srv.meals, settings: srv.settings, timetable: srv.timetable, admin: srv.admin } }));
       } catch (e) { /* 무시 */ }
+      }
+      }
     } catch (e) {
       share.loadOk = false;
     }
@@ -636,8 +666,15 @@
     applySchool();
     applyServerMeals();
     updateAdminBar();
+    if (isAdmin() && state.school) uploadMeals(state.school);   // 관리자를 연 뒤 급식표 올리기
+    if (isAdmin() && $("setDialog").open && !$("setAdmBody").hidden) loadMembers();   // 열어 둔 선생님 목록도 새로
     renderAll(new Date());
     if (dlg.open) { updateShareRow(); renderDialogList(); }
+  }
+  function clearServerData() {
+    Object.assign(srv, { loaded: false, shared: [], school: [], meals: [], settings: {}, timetable: null, isAdmin: false, pending: 0 });
+    store(SH_CACHE, "");
+    if (state.mealSrc === "server") { state.mealDays = null; state.mealSrc = ""; }
   }
   // 신호가 여러 번 한꺼번에 와도 한 번만 불러오기
   function scheduleShared() {
@@ -659,6 +696,7 @@
           // 다시 연결되면 그사이 바뀐 자료를 받아 온다
           if (ok && !share.channelOk && share.loadOk !== null) scheduleShared();
           share.channelOk = ok;
+          if (ok && load(APPLIED_KEY)) { store(APPLIED_KEY, ""); notifyOthers(); }   // 방금 가입 신청 → 관리자 화면에 알림
           updateShareStatus();
           renderCalendar(new Date());
         });
@@ -685,10 +723,12 @@
     if (res.error) return "공유 서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.";
     const r = res.data || {};
     if (r.ok) return null;
-    if (r.error === "PIN_WRONG") {
-      setPin("");
-      return `'${MY_NAME}' 이름으로 정한 비밀번호와 다릅니다. 다시 넣어 주세요.\n(다른 선생님과 이름이 겹친다면 ${NAME_WHERE}을 바꿔 주세요)`;
-    }
+    if (r.error === "PIN_WRONG") return `'${MY_NAME}' 이름으로 정한 비밀번호와 다릅니다. ⚙ 설정에서 다시 넣어 주세요.`;
+    if (r.error === "APW_WRONG") { setApw(""); return "관리자 비밀번호가 다릅니다."; }
+    if (r.error === "PENDING") return "아직 관리자 선생님의 승인 전입니다.";
+    if (r.error === "PIN_RESET") return "비밀번호가 초기화되었습니다. ⚙ 설정에서 새 비밀번호 4자리를 정해 주세요.";
+    if (r.error === "NOT_MEMBER") return "선생님 목록에 없는 이름입니다. ⚙ 설정에서 가입 신청해 주세요.";
+    if (r.error === "NO_ROOM") return "공유코드가 맞지 않습니다. 관리자 선생님께 받은 코드를 확인해 주세요.";
     return r.error || "알 수 없는 오류가 났습니다.";
   }
   async function callRpc(fn, args) {
@@ -727,12 +767,12 @@
   // 관리자 PC: 인증키로 받은 급식표를 공유 서버에 올림 (인증키는 올라가지 않음)
   const MEAL_UP_KEY = "dashboard.shared.mealUpload." + ROOM;
   async function uploadMeals(school) {
-    if (!isAdmin() || !state.mealDays || !state.mealDays.length || !school) return;
+    if (!IS_ADMIN_CFG || !isAdmin() || !state.mealDays || !state.mealDays.length || !school) return;
     const body = JSON.stringify(state.mealDays);
     const sig = ymd(new Date()) + "|" + body.length + "|" + body.slice(0, 200) + body.slice(-200);
     try { if (localStorage.getItem(MEAL_UP_KEY) === sig) return; } catch (e) { /* 무시 */ }
     const res = await callRpc("admin_put_meals", {
-      p_pin: getPin(), p_days: state.mealDays,
+      p_pin: getPin(), p_apw: getApw(), p_days: state.mealDays,
       p_school: { name: school.name, code: school.code, office: NEIS_CFG.officeCode || "C10" },
     });
     if (shareErrorText(res)) return;
@@ -740,34 +780,28 @@
     notifyOthers();
   }
 
-  /* ---------- 관리자 등록 (share.js에 admin: true 가 있는 PC만) ---------- */
+  /* ---------- 알림 막대: 승인 대기 · 로그인 문제 · (관리자) 가입 신청 ---------- */
   function updateAdminBar() {
     const bar = $("adminBar");
     if (!bar) return;
-    const need = IS_ADMIN_CFG && srv.loaded && (!getPin() || srv.admin !== MY_NAME);
-    bar.hidden = !need;
-    if (!need) return;
-    $("adminMsg").textContent = !NAME_OK
-      ? `관리자로 쓰려면 먼저 ${NAME_WHERE}에 내 이름을 넣어 주세요.`
-      : srv.admin && srv.admin !== MY_NAME
-        ? `이 공유코드의 관리자는 이미 '${srv.admin}' 선생님입니다.`
-        : `관리자 등록: '${MY_NAME}' 선생님 비밀번호(숫자 4자리)를 넣어 주세요. 처음이면 지금 정하는 번호가 비밀번호가 됩니다.`;
-    $("adminForm").hidden = !NAME_OK || !!(srv.admin && srv.admin !== MY_NAME);
+    let msg = "", btn = "";
+    if (SHARE_ON) {
+      const a = share.auth;
+      if (a === "PENDING") msg = `가입 신청을 보냈습니다. 관리자 선생님이 승인하면 자동으로 열립니다. ('${MY_NAME}')`;
+      else if (a === "NOT_MEMBER") { msg = `'${MY_NAME}' 이름이 선생님 목록에 없습니다. ⚙ 설정에서 다시 가입 신청해 주세요.`; btn = "⚙ 설정"; }
+      else if (a === "PIN_WRONG") { msg = "비밀번호가 맞지 않습니다. ⚙ 설정에서 다시 넣어 주세요."; btn = "⚙ 설정"; }
+      else if (a === "PIN_RESET") { msg = "관리자 선생님이 비밀번호를 초기화했습니다. ⚙ 설정에서 새 비밀번호 4자리를 정해 주세요."; btn = "⚙ 설정"; }
+      else if (a === "nopin") { msg = "공유 자료를 보려면 ⚙ 설정에서 이름과 비밀번호 4자리를 넣어 주세요."; btn = "⚙ 설정"; }
+      else if (a) msg = a;
+      else if (isAdmin() && srv.pending > 0) { msg = `가입 신청 ${srv.pending}명이 승인을 기다리고 있습니다.`; btn = "확인하기"; }
+      else if (srv.loaded && !srv.hasAdminPw && srv.admin === MY_NAME) { msg = "관리자 비밀번호를 정해 주세요. (⚙ 설정 → 관리자용)"; btn = "정하기"; }
+    }
+    bar.hidden = !msg;
+    $("adminMsg").textContent = msg;
+    $("adminGo").hidden = !btn;
+    $("adminGo").textContent = btn;
   }
-  if ($("adminForm")) $("adminForm").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const pin = $("adminPin").value.trim();
-    if (!/^\d{4}$/.test(pin)) { $("adminMsg").textContent = "비밀번호는 숫자 4자리입니다."; return; }
-    const res = await callRpc("claim_admin", { p_pin: pin });
-    const err = shareErrorText(res);
-    if (err) { $("adminMsg").textContent = err; return; }
-    setPin(pin);
-    srv.admin = res.data.admin;
-    $("adminPin").value = "";
-    updateAdminBar();
-    if (state.school) uploadMeals(state.school);
-    loadShared();
-  });
+  $("adminGo").addEventListener("click", () => openSettings(false, share.auth ? "" : "admin"));
 
   /* =================================================================
      일정 추가 창
@@ -782,8 +816,8 @@
     $("evShareRow").hidden = !SHARE_ON;
     $("evWhoSchool").hidden = !isAdmin();
     const sharedRadio = document.querySelector('input[name="evWho"][value="shared"]');
-    sharedRadio.disabled = !NAME_OK;
-    if ((!NAME_OK && whoValue() === "shared") || (!isAdmin() && whoValue() === "school")) {
+    sharedRadio.disabled = !NAME_OK || !!share.auth;
+    if (((!NAME_OK || share.auth) && whoValue() === "shared") || (!isAdmin() && whoValue() === "school")) {
       document.querySelector('input[name="evWho"][value="mine"]').checked = true;
     }
     const who = SHARE_ON ? whoValue() : "mine";
@@ -797,8 +831,9 @@
         ? "학교 일정은 모든 선생님 달력에 학교 학사일정으로 보입니다. (관리자만 넣고 지울 수 있어요)"
         : who === "shared"
           ? `공유 일정은 같은 공유코드를 쓰는 모든 선생님 화면에 바로 나타납니다(주황색). '${MY_NAME}' 이름으로 올라가며, 넣은 사람만 지울 수 있어요.`
-          : !NAME_OK
-            ? `공유 일정을 올리려면 ${NAME_WHERE}에 내 이름을 넣어 주세요. 지금은 이 컴퓨터에만 저장됩니다.`
+          : !NAME_OK || share.auth
+            ? (share.auth === "PENDING" ? "관리자 승인 뒤에 공유 일정을 올릴 수 있습니다. 지금은 이 컴퓨터에만 저장됩니다."
+              : `공유 일정을 올리려면 ⚙ 설정에서 이름과 비밀번호를 넣어 주세요. 지금은 이 컴퓨터에만 저장됩니다.`)
             : "나만 보기 일정은 이 컴퓨터에만 저장되고, 달력에 초록색으로 보입니다.";
   }
   document.querySelectorAll('input[name="evWho"]').forEach((r) => r.addEventListener("change", () => { showMsg(""); updateShareRow(); }));
@@ -836,7 +871,8 @@
     const pin = pinOrAsk("지우려면 아래 '내 비밀번호' 칸에 숫자 4자리를 넣고 다시 눌러 주세요.");
     if (!pin) return;
     btn.disabled = true;
-    const res = await callRpc(kind === "school" ? "admin_delete_school_event" : "delete_event", { p_pin: pin, p_id: id });
+    const res = await callRpc(kind === "school" ? "admin_delete_school_event" : "delete_event",
+      { p_pin: pin, p_id: id, p_apw: isAdmin() ? getApw() : null });
     const err = shareErrorText(res);
     if (err) {
       btn.disabled = false;
@@ -932,7 +968,7 @@
       btn.disabled = true;
       btn.textContent = "올리는 중…";
       const args = { p_pin: pin, p_date: date, p_end: item.end || null, p_skip: !!item.skipWeekend, p_title: title };
-      if (who === "school") args.p_holiday = $("evHoliday").checked;
+      if (who === "school") { args.p_holiday = $("evHoliday").checked; args.p_apw = getApw(); }
       const res = await callRpc(who === "school" ? "admin_add_school_event" : "add_event", args);
       sending = false;
       btn.disabled = false;
@@ -1258,7 +1294,7 @@
 
   /* ---------- ⚙ 설정 창 ---------- */
   const setDlg = $("setDialog");
-  const SET_READY = NAME_OK && SHARE_ON;
+  const SET_READY = NAME_OK && SHARE_ON && !!getPin();
   const MAX_LINKS = 8, MAX_DDAYS = 4;
   function setMsg(t) { $("setMsg").textContent = t || ""; $("setMsg").hidden = !t; }
 
@@ -1289,9 +1325,10 @@
   $("setAddLink").addEventListener("click", () => { $("setLinks").appendChild(linkRow("", "")); updateAddButtons(); $("setLinks").lastChild.querySelector("input").focus(); });
   $("setAddDday").addEventListener("click", () => { $("setDdays").appendChild(ddayRow({})); updateAddButtons(); $("setDdays").lastChild.querySelector("input").focus(); });
 
-  function openSettings(first) {
+  function openSettings(first, focus) {
     $("setName").value = USER.name || (NAME_OK ? MY_NAME : "");
     $("setCode").value = USER.code || ROOM || "";
+    $("setPin").value = getPin();
     $("setLinks").textContent = "";
     (MY.shortcuts || []).forEach((x) => $("setLinks").appendChild(linkRow(x.name, x.url)));
     $("setDdays").textContent = "";
@@ -1311,9 +1348,13 @@
     $("setSchool").value = USER.schoolName || "";
     $("setKey").value = USER.apiKey || "";
     $("setAdmin").checked = !!USER.admin;
-    $("setRoomBox").hidden = !isAdmin();
     $("setNewRoom").value = "";
-    $("setAdminBox").open = !first && !!(USER.admin || USER.apiKey);
+    $("setNewApw").value = "";
+    $("setApw").value = "";
+    // 관리자용: 승인된 선생님에게만 보이고, 관리자 비밀번호를 넣어야 열림
+    $("setAdminBox").hidden = !SET_READY || !!share.auth;
+    $("setAdminBox").open = focus === "admin" || (!first && isAdmin());
+    showAdminPart();
     ["setLinksBox", "setDdaysBox", "setViewBox"].forEach((id) => { $(id).open = !first; });
     $("setIntro").textContent = first
       ? "처음 한 번만 적으면 이 컴퓨터가 기억합니다. 이름은 학교 시간표에 적힌 그대로 적어 주세요."
@@ -1322,7 +1363,10 @@
     delete $("setForm").dataset.warned;
     setMsg("");
     if (typeof setDlg.showModal === "function") setDlg.showModal(); else setDlg.setAttribute("open", "");
-    setTimeout(() => { if (first || !$("setName").value) $("setName").focus(); }, 0);
+    setTimeout(() => {
+      if (focus === "admin") { $("setAdminBox").scrollIntoView({ block: "start" }); if (!isAdmin()) $("setApw").focus(); }
+      else if (first || !$("setName").value) $("setName").focus();
+    }, 0);
   }
   function closeSettings() { if (typeof setDlg.close === "function") setDlg.close(); else setDlg.removeAttribute("open"); }
   $("setClose").addEventListener("click", closeSettings);
@@ -1354,8 +1398,11 @@
       ddays.push(item);
     }
 
-    // 이름·공유코드가 바뀌었을 때만 서버에서 확인
-    const changed = !(SET_READY && code === ROOM && name === MY_NAME);
+    // 이름·공유코드·비밀번호가 바뀌었을 때만 서버에서 확인 (처음 보는 이름이면 가입 신청)
+    const pin = $("setPin").value.trim();
+    if (!/^\d{4}$/.test(pin)) { setMsg("내 비밀번호는 숫자 4자리입니다. 처음이면 지금 정하는 번호가 비밀번호가 됩니다."); $("setPin").focus(); return; }
+    const changed = !(SET_READY && code === ROOM && name === MY_NAME && pin === getPin());
+    let applied = false;
     if (changed) {
       const base = SH_BASE;
       if (!base || typeof supabase === "undefined") { setMsg("공유 서버 설정을 찾지 못했습니다."); return; }
@@ -1364,19 +1411,28 @@
       let res;
       try {
         const c = supabase.createClient(String(base.url).trim(), String(base.key).trim(), { auth: { persistSession: false, autoRefreshToken: false } });
-        res = await c.rpc("get_all", { p_room: code, p_name: name });
+        res = await c.rpc("login", { p_room: code, p_name: name, p_pin: pin, p_force: !!$("setForm").dataset.warned });
       } catch (err) { res = { error: err }; }
       $("setSave").disabled = false;
       $("setSave").textContent = "저장";
       if (res.error) { setMsg("공유 서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요."); return; }
       const d = res.data || {};
-      const known = (d.school && d.school.length) || d.admin || (d.settings && d.settings.periods);
-      if (!known && !$("setAdmin").checked) { setMsg("이 공유코드로 등록된 학교가 없습니다. 코드를 다시 확인해 주세요."); $("setCode").focus(); return; }
-      if (!d.timetable && !$("setForm").dataset.warned) {
-        $("setForm").dataset.warned = "1";
-        setMsg(`시간표에서 '${name}' 이름을 찾지 못했습니다. 시간표에 적힌 이름과 똑같은지(띄어쓰기 포함) 확인해 주세요.\n이대로 쓰려면 [저장]을 한 번 더 누르세요.`);
+      if (!d.ok) {
+        if (d.error === "NO_ROOM") { setMsg("이 공유코드로 등록된 학교가 없습니다. 코드를 다시 확인해 주세요."); $("setCode").focus(); return; }
+        if (d.error === "NOT_IN_TT") {
+          $("setForm").dataset.warned = "1";
+          setMsg(`시간표에서 '${name}' 이름을 찾지 못했습니다. 시간표에 적힌 이름과 똑같은지(띄어쓰기 포함) 확인해 주세요.\n이대로 가입 신청하려면 [저장]을 한 번 더 누르세요.`);
+          return;
+        }
+        if (d.error === "PIN_WRONG") {
+          setMsg(`'${name}' 이름은 이미 가입되어 있고, 비밀번호가 다릅니다.\n비밀번호를 잊었다면 관리자 선생님께 초기화를 부탁하세요.`);
+          $("setPin").focus();
+          return;
+        }
+        setMsg(d.error || "알 수 없는 오류가 났습니다.");
         return;
       }
+      applied = d.new && d.status === "pending";
     }
 
     const next = { name, code, shortcuts, ddays, showMeal: $("setMeal").checked, showAllergy: $("setAllergy").checked };
@@ -1385,10 +1441,113 @@
     if (key) next.apiKey = key;
     if ($("setAdmin").checked) next.admin = true;
     try {
-      const pin = getPin();
-      if (pin && (code !== ROOM || name !== MY_NAME)) localStorage.setItem("dashboard.shared.pin." + code + "." + name, pin);
+      localStorage.setItem("dashboard.shared.pin." + code + "." + name, pin);
+      if (applied) localStorage.setItem("dashboard.shared.applied." + code + "." + name, "1");
       localStorage.setItem(SET_KEY, JSON.stringify(next));
     } catch (err) { setMsg("이 브라우저에 저장하지 못했습니다."); return; }
+    if (applied) alert("가입 신청을 보냈습니다.\n관리자 선생님이 승인하면 학사일정·시간표가 자동으로 보입니다.");
+    location.reload();
+  });
+
+  /* ---------- 관리자용 (관리자 비밀번호로 열기) ---------- */
+  function showAdminPart() {
+    const open = isAdmin();
+    $("setAdmLock").hidden = open;
+    $("setAdmBody").hidden = !open;
+    if (open) { loadMembers(); return; }
+    $("setAdmNote").textContent = !srv.hasAdminPw
+      ? (srv.admin && srv.admin !== MY_NAME
+        ? `관리자 비밀번호는 ${srv.admin} 선생님이 처음 정합니다.`
+        : "처음이면 지금 적는 비밀번호(6글자 이상)가 관리자 비밀번호가 됩니다. 잊지 않게 따로 적어 두세요.")
+      : "관리자 비밀번호를 넣으면 열립니다.";
+    $("setApwGo").textContent = srv.hasAdminPw ? "열기" : "정하고 열기";
+  }
+  async function unlockAdmin() {
+    const v = $("setApw").value;
+    if (!v) { $("setApw").focus(); return; }
+    $("setApwGo").disabled = true;
+    const res = await callRpc("admin_unlock", { p_pin: getPin(), p_apw: v });
+    $("setApwGo").disabled = false;
+    const err = shareErrorText(res);
+    if (err) { setMsg(err); $("setApw").select(); return; }
+    setApw(v);
+    $("setApw").value = "";
+    srv.isAdmin = true;
+    srv.hasAdminPw = true;
+    setMsg("");
+    showAdminPart();
+    scheduleShared();
+  }
+  $("setApwGo").addEventListener("click", unlockAdmin);
+  $("setApw").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); unlockAdmin(); } });
+
+  async function loadMembers() {
+    const box = $("setMembers");
+    const res = await callRpc("admin_members", { p_pin: getPin(), p_apw: getApw() });
+    const err = shareErrorText(res);
+    box.textContent = "";
+    if (err) { box.appendChild(el("div", "set-note", err)); if (!getApw()) showAdminPart(); return; }
+    const list = res.data.members || [];
+    const waiting = list.filter((m) => !m.approved).length;
+    $("setMemCount").textContent = `· ${list.length - waiting}명` + (waiting ? ` · 승인 대기 ${waiting}명` : "");
+    $("setApproveTt").hidden = !list.some((m) => !m.approved && m.inTt);
+    $("setRejectAll").hidden = !waiting;
+    list.forEach((m) => {
+      const row = el("div", "set-member" + (m.approved ? "" : " wait"));
+      row.appendChild(el("span", "sm-name", m.name));
+      const tags = [];
+      if (!m.approved) tags.push(["대기 · " + m.at, "wait"]);
+      if (m.admin) tags.push(["관리자", "adm"]);
+      if (!m.inTt) tags.push(["시간표에 없음", "warn"]);
+      if (m.locked) tags.push(["잠김", "warn"]);
+      if (m.reset) tags.push(["비밀번호 초기화됨", ""]);
+      const tg = el("span", "sm-tags");
+      tags.forEach(([t, c]) => tg.appendChild(el("span", "sm-tag " + c, t)));
+      row.appendChild(tg);
+      const act = (label, cls, action, ask) => {
+        const b = el("button", cls, label);
+        b.type = "button";
+        b.addEventListener("click", () => memberAction(m.name, action, ask, b));
+        row.appendChild(b);
+      };
+      if (!m.approved) {
+        act("승인", "sm-btn ok", "approve");
+        act("거절", "sm-btn", "reject", `${m.name} 선생님의 가입 신청을 거절할까요?`);
+      } else if (m.name !== MY_NAME) {
+        act("비번 초기화", "sm-btn", "reset", `${m.name} 선생님 비밀번호를 초기화할까요?\n선생님이 다음에 넣는 4자리가 새 비밀번호가 됩니다. 바로 알려 드리세요.`);
+        act("내보내기", "sm-btn bad", "reject", `${m.name} 선생님을 목록에서 뺄까요?\n다시 쓰려면 가입 신청부터 다시 해야 합니다. (올린 공유 일정은 남습니다)`);
+      }
+      box.appendChild(row);
+    });
+  }
+  async function memberAction(target, action, ask, btn) {
+    if (ask && !confirm(ask)) return;
+    if (btn) btn.disabled = true;
+    const res = await callRpc("admin_member", { p_pin: getPin(), p_apw: getApw(), p_target: target, p_action: action });
+    const err = shareErrorText(res);
+    if (err) { setMsg(err); if (btn) btn.disabled = false; return; }
+    setMsg("");
+    notifyOthers();   // 승인된 선생님 화면이 바로 열리도록
+    loadMembers();
+    scheduleShared();
+  }
+  $("setApproveTt").addEventListener("click", (e) => memberAction("", "approve_tt", "", e.currentTarget));
+  $("setRejectAll").addEventListener("click", (e) => memberAction("", "reject_pending", "승인 대기 중인 신청을 모두 거절할까요?", e.currentTarget));
+  $("setDoApw").addEventListener("click", async () => {
+    const v = $("setNewApw").value;
+    if (v.length < 6) { setMsg("관리자 비밀번호는 6글자 이상으로 정해 주세요."); $("setNewApw").focus(); return; }
+    if (!confirm("관리자 비밀번호를 바꿀까요?\n다른 기기에서 열어 둔 관리자용은 새 비밀번호로 다시 열어야 합니다.")) return;
+    const res = await callRpc("admin_set_password", { p_pin: getPin(), p_apw: getApw(), p_new: v });
+    const err = shareErrorText(res);
+    if (err) { setMsg(err); return; }
+    setApw(v);
+    $("setNewApw").value = "";
+    setMsg("");
+    alert("관리자 비밀번호를 바꿨습니다.");
+  });
+  $("setLock").addEventListener("click", () => {
+    if (!confirm("이 기기에서 관리자용을 닫을까요?\n다시 열려면 관리자 비밀번호를 넣어야 합니다.")) return;
+    setApw("");
     location.reload();
   });
 
@@ -1405,22 +1564,23 @@
     const n = $("setNewRoom").value.trim();
     if (!/^[A-Za-z0-9_-]{8,60}$/.test(n)) { setMsg("새 공유코드는 영문·숫자·-·_ 로 8글자 이상이어야 합니다. [자동 만들기]를 눌러도 됩니다."); $("setNewRoom").focus(); return; }
     if (n === ROOM) { setMsg("지금 쓰는 코드와 같습니다."); return; }
-    if (!isAdmin()) { setMsg("관리자 등록이 된 컴퓨터에서만 바꿀 수 있습니다."); return; }
+    if (!isAdmin()) { setMsg("먼저 관리자 비밀번호로 관리자용을 열어 주세요."); return; }
     if (!confirm(`공유코드를 바꿀까요?\n\n새 코드: ${n}\n\n바꾸면 다른 선생님 화면에는 "공유코드가 바뀌었습니다" 안내가 뜨고,\n모두 ⚙ 설정에서 새 코드를 다시 넣어야 합니다.`)) return;
     $("setDoRoom").disabled = true;
-    const res = await callRpc("admin_change_room", { p_pin: getPin(), p_new: n });
+    const res = await callRpc("admin_change_room", { p_pin: getPin(), p_apw: getApw(), p_new: n });
     $("setDoRoom").disabled = false;
     const err = shareErrorText(res);
     if (err) { setMsg(err); return; }
     try {
       localStorage.setItem("dashboard.shared.pin." + n + "." + MY_NAME, getPin());
+      localStorage.setItem("dashboard.shared.apw." + n + "." + MY_NAME, getApw());
       localStorage.setItem(SET_KEY, JSON.stringify(Object.assign({}, USER, { name: MY_NAME, code: n })));
     } catch (e2) { /* 무시 */ }
     notifyOthers();   // 다른 화면이 바로 다시 불러와 "코드 바뀜" 안내를 띄우도록
     alert(`공유코드가 바뀌었습니다.\n\n새 공유코드: ${n}\n\n선생님들께 새 코드를 알려 주세요. (이 컴퓨터는 새 코드로 바꿔 두었습니다)`);
     location.reload();
   });
-  ["setName", "setCode"].forEach((id) => $(id).addEventListener("input", () => { delete $("setForm").dataset.warned; }));
+  ["setName", "setCode", "setPin"].forEach((id) => $(id).addEventListener("input", () => { delete $("setForm").dataset.warned; }));
   // 웹 주소로 열었는데 이름이나 공유코드가 없으면 설정 창부터
   if (!SET_READY && typeof SERVER !== "undefined") openSettings(true);
 

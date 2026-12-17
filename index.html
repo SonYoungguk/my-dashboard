@@ -94,6 +94,8 @@
         <input type="text" id="setName" maxlength="20" placeholder="학교 시간표에 적힌 이름 그대로 (예: 김민수)"></label>
       <label class="set-row"><span>공유코드</span>
         <input type="text" id="setCode" maxlength="60" placeholder="관리자 선생님께 받은 코드"></label>
+      <label class="set-row"><span>내 비밀번호</span>
+        <input type="password" id="setPin" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="숫자 4자리 (처음이면 지금 정하기)"></label>
       <details class="set-more" id="setLinksBox">
         <summary>바로가기 버튼</summary>
         <div class="set-list" id="setLinks"></div>
@@ -110,20 +112,48 @@
         <label class="set-check"><input type="checkbox" id="setAllergy"> 급식 메뉴 옆에 알레르기 번호 보이기</label>
       </details>
       <details class="set-more" id="setAdminBox">
-        <summary>관리자용 (관리자 선생님만)</summary>
-        <label class="set-row"><span>학교 이름</span>
-          <input type="text" id="setSchool" placeholder="나이스에 등록된 이름 (예: 부산중학교)"></label>
-        <label class="set-row"><span>나이스 인증키</span>
-          <input type="password" id="setKey" placeholder="급식표를 받아 올리는 PC에만 넣습니다"></label>
-        <label class="set-check"><input type="checkbox" id="setAdmin"> 이 컴퓨터를 관리자 PC로 쓰기</label>
-        <div class="set-room" id="setRoomBox" hidden>
-          <div class="set-sub">공유코드 바꾸기</div>
-          <p class="set-note">코드가 학교 밖으로 퍼졌을 때 씁니다. 바꾸면 모든 자료가 새 코드로 옮겨지고,
-            다른 선생님들은 ⚙ 설정에서 새 코드를 다시 넣어야 합니다.</p>
+        <summary>관리자용</summary>
+        <div id="setAdmLock">
+          <p class="set-note" id="setAdmNote">관리자 비밀번호를 넣으면 열립니다.</p>
           <div class="set-item">
-            <input type="text" id="setNewRoom" class="si-url" maxlength="60" placeholder="새 공유코드 (영문·숫자 8글자 이상)">
-            <button type="button" class="set-add" id="setGenRoom">자동 만들기</button>
-            <button type="button" class="set-danger" id="setDoRoom">바꾸기</button>
+            <input type="password" id="setApw" class="si-url" maxlength="40" autocomplete="off" placeholder="관리자 비밀번호">
+            <button type="button" class="set-add" id="setApwGo">열기</button>
+          </div>
+        </div>
+        <div id="setAdmBody" hidden>
+          <div class="set-room set-first">
+            <div class="set-sub">선생님 목록 <span class="set-count" id="setMemCount"></span></div>
+            <div class="set-list" id="setMembers"></div>
+            <div class="set-btns">
+              <button type="button" class="set-add" id="setApproveTt">시간표에 있는 이름 모두 승인</button>
+              <button type="button" class="set-add" id="setRejectAll">대기 모두 거절</button>
+            </div>
+          </div>
+          <div class="set-room">
+            <div class="set-sub">급식표 올리기</div>
+            <label class="set-row"><span>학교 이름</span>
+              <input type="text" id="setSchool" placeholder="나이스에 등록된 이름 (예: 부산중학교)"></label>
+            <label class="set-row"><span>나이스 인증키</span>
+              <input type="password" id="setKey" placeholder="급식표를 받아 올리는 PC에만 넣습니다"></label>
+            <label class="set-check"><input type="checkbox" id="setAdmin"> 이 컴퓨터에서 급식표를 받아 올리기 (관리자 PC)</label>
+          </div>
+          <div class="set-room" id="setRoomBox">
+            <div class="set-sub">공유코드 바꾸기</div>
+            <p class="set-note">코드가 학교 밖으로 퍼졌을 때 씁니다. 바꾸면 모든 자료가 새 코드로 옮겨지고,
+              다른 선생님들은 ⚙ 설정에서 새 코드를 다시 넣어야 합니다.</p>
+            <div class="set-item">
+              <input type="text" id="setNewRoom" class="si-url" maxlength="60" placeholder="새 공유코드 (영문·숫자 8글자 이상)">
+              <button type="button" class="set-add" id="setGenRoom">자동 만들기</button>
+              <button type="button" class="set-danger" id="setDoRoom">바꾸기</button>
+            </div>
+          </div>
+          <div class="set-room">
+            <div class="set-sub">관리자 비밀번호 바꾸기</div>
+            <div class="set-item">
+              <input type="password" id="setNewApw" class="si-url" maxlength="40" autocomplete="new-password" placeholder="새 관리자 비밀번호 (6글자 이상)">
+              <button type="button" class="set-add" id="setDoApw">바꾸기</button>
+            </div>
+            <button type="button" class="set-add set-lock" id="setLock">이 기기에서 관리자 닫기</button>
           </div>
         </div>
       </details>
@@ -132,13 +162,10 @@
     </form>
   </dialog>
 
-  <!-- 관리자 등록 (share.js에 admin: true 가 있는 PC에서만 보임) -->
+  <!-- 알림 막대: 승인 대기 · 로그인 문제 · (관리자) 가입 신청 -->
   <div class="admin-bar" id="adminBar" hidden>
     <span id="adminMsg"></span>
-    <form id="adminForm" autocomplete="off">
-      <input type="password" id="adminPin" inputmode="numeric" maxlength="4" placeholder="숫자 4자리">
-      <button type="submit">등록</button>
-    </form>
+    <button type="button" id="adminGo" hidden></button>
   </div>
 
   <!-- 일정 추가 창 -->
