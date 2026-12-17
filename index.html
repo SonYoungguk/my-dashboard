@@ -82,6 +82,15 @@
   </footer>
   <div class="neis-state" id="neisState"></div>
 
+  <!-- 관리자 등록 (share.js에 admin: true 가 있는 PC에서만 보임) -->
+  <div class="admin-bar" id="adminBar" hidden>
+    <span id="adminMsg"></span>
+    <form id="adminForm" autocomplete="off">
+      <input type="password" id="adminPin" inputmode="numeric" maxlength="4" placeholder="숫자 4자리">
+      <button type="submit">등록</button>
+    </form>
+  </div>
+
   <!-- 일정 추가 창 -->
   <dialog class="ev-dialog" id="eventDialog">
     <div class="ev-head">
@@ -99,6 +108,8 @@
       <div class="ev-share" id="evShareRow" hidden>
         <label><input type="radio" name="evWho" value="shared" checked> 모두에게 공유</label>
         <label><input type="radio" name="evWho" value="mine"> 나만 보기</label>
+        <label id="evWhoSchool" hidden><input type="radio" name="evWho" value="school"> 학교 일정(관리자)</label>
+        <label id="evHolidayWrap" hidden><input type="checkbox" id="evHoliday"> 쉬는 날</label>
         <label class="ev-pin" id="evPinWrap" hidden>내 비밀번호 <input type="password" id="evPin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="숫자 4자리"></label>
       </div>
       <div class="ev-row">

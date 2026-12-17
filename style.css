@@ -200,6 +200,7 @@ body {
 .cal-day.sat .cal-num { color: #5b7fa8; }
 .cal-day.sun .cal-num, .cal-day.off .cal-num { color: var(--danger); }
 .cal-tag {
+  flex: none; white-space: nowrap;
   font-size: 0.72rem; font-weight: 700; color: #fff; background: var(--accent);
   border-radius: 0.3rem; padding: 0.02rem 0.4rem;
 }
@@ -487,3 +488,19 @@ body {
   background: var(--danger-soft); color: var(--danger); font-size: 0.85rem; white-space: pre-line;
 }
 [hidden] { display: none !important; }
+
+/* ---------- 관리자 등록 막대 ---------- */
+.admin-bar {
+  position: fixed; top: 0.6rem; left: 50%; transform: translateX(-50%); z-index: 50;
+  display: flex; align-items: center; gap: 0.8rem; max-width: 90vw;
+  padding: 0.6rem 0.9rem; border-radius: 0.7rem;
+  background: #fff7ee; border: 2px solid #c9762c; color: #7a4210;
+  font-size: 0.9rem; font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,0.12);
+}
+.admin-bar form { display: flex; gap: 0.4rem; }
+.admin-bar input { width: 7rem; font: inherit; padding: 0.3rem 0.5rem; border: 1px solid #d9b48f; border-radius: 0.4rem; }
+.admin-bar button {
+  font: inherit; padding: 0.3rem 0.8rem; border: none; border-radius: 0.4rem;
+  background: #c9762c; color: #fff; cursor: pointer;
+}
+.ev-share input[type="checkbox"] { width: 1.05rem; height: 1.05rem; accent-color: var(--danger); }

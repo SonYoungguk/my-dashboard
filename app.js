@@ -13,9 +13,26 @@
     return;
   }
   const NEIS_CFG = typeof NEIS !== "undefined" ? NEIS : { apiKey: "" };
-  // school.js (학교 공용 자료: 교시 시각, 학사일정, 교사 시간표) — 없어도 동작합니다
+  const HAS_KEY = !!String(NEIS_CFG.apiKey || "").trim();
+  // school.js (학교 공용 자료: 교시 시각, 학사일정, 교사 시간표) — 공유 서버에 자료가 있으면 그쪽을 씁니다
   const SF = typeof SCHOOL_FILE !== "undefined" ? SCHOOL_FILE : {};
-  const FILE_EVENTS = Array.isArray(SF.events) ? SF.events : [];
+
+  /* ---------- 공유 서버 설정 (share.js) ---------- */
+  const SH = typeof SHARE !== "undefined" ? SHARE : null;
+  const SHARE_ON = !!(SH && /^https:\/\//i.test(String(SH.url || "")) && String(SH.key || "").trim() &&
+    String(SH.code || "").trim().length >= 8 && typeof supabase !== "undefined" && supabase.createClient);
+  const ROOM = SHARE_ON ? String(SH.code).trim() : "";
+  const IS_ADMIN_CFG = SHARE_ON && SH.admin === true;
+  const MY_NAME = String(MY.teacherName || "").trim();
+  const NAME_OK = !!MY_NAME && MY_NAME !== "홍길동" && MY_NAME !== "이름";
+  const SH_CACHE = "dashboard.shared.v2." + ROOM + "." + MY_NAME;
+  const PIN_KEY = "dashboard.shared.pin." + ROOM + "." + MY_NAME;
+  // 공유 서버에서 받은 자료 (지난번 받은 것을 먼저 꺼내 씀)
+  const srv = { loaded: false, shared: [], school: [], meals: [], settings: {}, timetable: null, admin: null, at: "" };
+  try {
+    const c = JSON.parse(localStorage.getItem(SH_CACHE) || "null");
+    if (SHARE_ON && c && c.data) { Object.assign(srv, c.data); srv.loaded = true; srv.at = c.at || ""; }
+  } catch (e) { /* 무시 */ }
 
   /* ---------- 작은 도우미 ---------- */
   function el(tag, cls, text) {
@@ -49,24 +66,26 @@
   let uidSeq = 0;
   const uid = () => Date.now() * 1000 + Math.floor(Math.random() * 900) + (uidSeq++ % 100);   // 겹치지 않는 번호
 
-  /* ---------- 교시 정보 ---------- */
-  const PERIODS = (SF.periods || SCHOOL.periods || [])
-    .map((p) => ({ name: p.name, start: toMin(p.start), end: toMin(p.end), startText: p.start }))
-    .filter((p) => p.start !== null && p.end !== null);
-  const LUNCH_SRC = SF.lunch || SCHOOL.lunch;
-  const LUNCH = LUNCH_SRC ? { start: toMin(LUNCH_SRC.start), end: toMin(LUNCH_SRC.end) } : null;
-
-  // 내 시간표: school.js에서 teacherName과 같은 이름 → 없으면 data.js의 timetable
+  /* ---------- 교시 · 학사일정 · 내 시간표 (공유 서버 → school.js → data.js 순서) ---------- */
   const DAY5 = ["월", "화", "수", "목", "금"];
-  const MY_TT = (() => {
-    const all = SF.timetables || {};
-    const name = String(MY.teacherName || "").trim();
-    const src = all[name] || MY.timetable || null;
-    if (!src) return null;
-    const t = {};
-    DAY5.forEach((d) => { t[d] = PERIODS.map((_, i) => String((src[d] || [])[i] || "").trim()); });
-    return t;
-  })();
+  let PERIODS = [], LUNCH = null, MY_TT = null, FILE_EVENTS = [];
+  function applySchool() {
+    const st = srv.settings || {};
+    PERIODS = (st.periods || SF.periods || SCHOOL.periods || [])
+      .map((p) => ({ name: p.name, start: toMin(p.start), end: toMin(p.end), startText: p.start }))
+      .filter((p) => p.start !== null && p.end !== null);
+    const L = st.lunch || SF.lunch || SCHOOL.lunch;
+    LUNCH = L ? { start: toMin(L.start), end: toMin(L.end) } : null;
+    FILE_EVENTS = srv.school && srv.school.length ? srv.school : Array.isArray(SF.events) ? SF.events : [];
+    const src = srv.timetable || (SF.timetables || {})[MY_NAME] || MY.timetable || null;
+    MY_TT = null;
+    if (src) {
+      MY_TT = {};
+      DAY5.forEach((d) => { MY_TT[d] = PERIODS.map((_, i) => String((src[d] || [])[i] || "").trim()); });
+    }
+  }
+  applySchool();
+  const schoolName = () => (srv.settings && srv.settings.schoolName) || SCHOOL.name || "";
 
   /* ---------- 상태 ---------- */
   const state = {
@@ -109,7 +128,7 @@
   }
 
   function renderHeader(now) {
-    $("schoolName").textContent = `${SCHOOL.name || ""} · ${now.getFullYear()}년`;
+    $("schoolName").textContent = (schoolName() ? schoolName() + " · " : "") + `${now.getFullYear()}년`;
     const dateEl = $("dateText");
     dateEl.textContent = `${now.getMonth() + 1}월 ${now.getDate()}일`;
     dateEl.appendChild(el("span", "dow", `${DAYS[now.getDay()]}요일`));
@@ -166,7 +185,9 @@
       card.querySelector(".card-note").textContent = "";
       const t = $("timetable");
       t.textContent = "";
-      const td = el("td", "tt-msg", `school.js에서 '${MY.teacherName || ""}' 선생님 시간표를 찾지 못했습니다. data.js의 teacherName을 시간표에 적힌 이름으로 바꿔 주세요.`);
+      const td = el("td", "tt-msg", !NAME_OK
+        ? "data.js의 teacherName에 내 이름을 넣으면 내 시간표가 보입니다."
+        : `'${MY_NAME}' 선생님 시간표를 찾지 못했습니다. data.js의 teacherName을 시간표에 적힌 이름 그대로 적어 주세요.`);
       const tr = el("tr"); tr.appendChild(td); t.appendChild(tr);
       return;
     }
@@ -219,7 +240,7 @@
       seen.add(key);
       list.push({ date, title, holiday: !!holiday, src, minor: !!minor, id, author });
     };
-    FILE_EVENTS.forEach((e) => add(e.date, e.title, e.holiday, "file", e.minor));
+    FILE_EVENTS.forEach((e) => expandMyEvent(e).forEach((x) => add(x.date, x.title, e.holiday, "file", e.minor, e.id)));
     if (!FILE_EVENTS.length || SCHOOL.showNeisEvents) {
       (state.neisEvents || []).forEach((e) => add(e.date, e.title, e.holiday, "neis"));
     }
@@ -290,7 +311,7 @@
       box.appendChild(cell);
     }
     const end = addDays(start, 13);
-    const srcName = FILE_EVENTS.length ? "학교 학사일정 파일" : state.neisEvents ? "나이스 학사일정" : "";
+    const srcName = FILE_EVENTS.length ? "학교 학사일정" : state.neisEvents ? "나이스 학사일정" : "";
     $("eventsNote").textContent = `${md(start)} ~ ${md(end)}` + (srcName ? " · " + srcName : "");
     const st = shareStatusText();
     if (st) {
@@ -316,7 +337,7 @@
     const box = $("meal");
     box.textContent = "";
     $("mealNote").textContent = "";
-    if (!String(NEIS_CFG.apiKey || "").trim()) {
+    if (!HAS_KEY && !SHARE_ON) {
       box.appendChild(el("div", "meal-empty", "data.js에 나이스 인증키를 넣으면 급식이 보입니다."));
       return;
     }
@@ -527,23 +548,12 @@
   }
 
   /* =================================================================
-     공유 일정 — share.js의 공유코드가 같은 선생님끼리 실시간으로 함께 봅니다
-     (서버: Supabase. 일정 추가·삭제는 이름 + 비밀번호 4자리로 확인)
+     공유 서버 — share.js의 공유코드가 같은 선생님끼리 함께 봅니다
+     (학교 학사일정 · 교사 시간표 · 급식 · 공유 일정. 쓰기는 이름 + 비밀번호 4자리로 확인)
      ================================================================= */
-  const SH = typeof SHARE !== "undefined" ? SHARE : null;
-  const SHARE_ON = !!(SH && /^https:\/\//i.test(String(SH.url || "")) && String(SH.key || "").trim() &&
-    String(SH.code || "").trim().length >= 8 && typeof supabase !== "undefined" && supabase.createClient);
-  const ROOM = SHARE_ON ? String(SH.code).trim() : "";
-  const MY_NAME = String(MY.teacherName || "").trim();
-  const SH_CACHE = "dashboard.shared.cache." + ROOM;
-  const PIN_KEY = "dashboard.shared.pin." + ROOM + "." + MY_NAME;
-  const share = { status: SHARE_ON ? "loading" : "off", events: [], at: "", client: null, channel: null, channelOk: false, loadOk: null, timer: null };
-  try {
-    const c = JSON.parse(localStorage.getItem(SH_CACHE) || "null");
-    if (SHARE_ON && c && Array.isArray(c.events)) { share.events = c.events; share.at = c.at || ""; }
-  } catch (e) { /* 무시 */ }
-
-  function sharedEvents() { return SHARE_ON ? share.events : []; }
+  const share = { status: SHARE_ON ? "loading" : "off", client: null, channel: null, channelOk: false, loadOk: null, timer: null };
+  const sharedEvents = () => (SHARE_ON ? srv.shared || [] : []);
+  const isAdmin = () => IS_ADMIN_CFG && NAME_OK && srv.admin === MY_NAME && !!getPin();
   function getPin() { try { return localStorage.getItem(PIN_KEY) || ""; } catch (e) { return ""; } }
   function setPin(v) { try { if (v) localStorage.setItem(PIN_KEY, v); else localStorage.removeItem(PIN_KEY); } catch (e) { /* 무시 */ } }
 
@@ -556,32 +566,40 @@
     switch (share.status) {
       case "live": return { text: "● 공유 실시간", tip: "다른 선생님이 넣은 공유 일정이 바로 나타납니다" };
       case "poll": return { text: "● 공유", tip: "실시간 연결을 다시 시도하는 중입니다. 그동안 5분마다 새 일정을 확인합니다" };
-      case "bad": return { text: "○ 공유 연결 안 됨", tip: "인터넷 연결을 확인해 주세요." + (share.at ? ` ${share.at}에 받은 일정을 보여 주는 중` : "") };
+      case "bad": return { text: "○ 공유 연결 안 됨", tip: "인터넷 연결을 확인해 주세요." + (srv.at ? ` ${srv.at}에 받은 자료를 보여 주는 중` : "") };
       default: return { text: "○ 공유 연결 중", tip: "" };
     }
-  }
-  function refreshShareViews() {
-    renderCalendar(new Date());
-    if (dlg.open) renderDialogList();
   }
 
   async function loadShared() {
     if (!SHARE_ON) return;
     try {
-      const { data, error } = await share.client.rpc("list_events", { p_room: ROOM });
+      const { data, error } = await share.client.rpc("get_all", { p_room: ROOM, p_name: MY_NAME });
       if (error) throw error;
-      share.events = (data || []).map((r) => ({
-        id: r.id, date: r.date, end: r.end_date || undefined, skipWeekend: !!r.skip_weekend, title: r.title, author: r.author,
-      }));
+      const d = data || {};
+      srv.shared = d.shared || [];
+      srv.school = d.school || [];
+      srv.meals = d.meals || [];
+      srv.settings = d.settings || {};
+      srv.timetable = d.timetable || null;
+      srv.admin = d.admin || null;
+      srv.loaded = true;
       const t = new Date();
-      share.at = `${pad(t.getHours())}:${pad(t.getMinutes())}`;
+      srv.at = `${pad(t.getHours())}:${pad(t.getMinutes())}`;
       share.loadOk = true;
-      try { localStorage.setItem(SH_CACHE, JSON.stringify({ events: share.events, at: share.at })); } catch (e) { /* 무시 */ }
+      try {
+        localStorage.setItem(SH_CACHE, JSON.stringify({ at: srv.at, data: {
+          shared: srv.shared, school: srv.school, meals: srv.meals, settings: srv.settings, timetable: srv.timetable, admin: srv.admin } }));
+      } catch (e) { /* 무시 */ }
     } catch (e) {
       share.loadOk = false;
     }
     updateShareStatus();
-    refreshShareViews();
+    applySchool();
+    applyServerMeals();
+    updateAdminBar();
+    renderAll(new Date());
+    if (dlg.open) { updateShareRow(); renderDialogList(); }
   }
   // 신호가 여러 번 한꺼번에 와도 한 번만 불러오기
   function scheduleShared() {
@@ -600,7 +618,7 @@
         .on("broadcast", { event: "changed" }, scheduleShared)
         .subscribe((st) => {
           const ok = st === "SUBSCRIBED";
-          // 다시 연결되면 그사이 바뀐 일정을 받아 온다
+          // 다시 연결되면 그사이 바뀐 자료를 받아 온다
           if (ok && !share.channelOk && share.loadOk !== null) scheduleShared();
           share.channelOk = ok;
           updateShareStatus();
@@ -617,7 +635,7 @@
     window.addEventListener("online", scheduleShared);
   }
 
-  // 일정을 바꾼 뒤 같은 공유코드를 쓰는 다른 화면에 "새로 불러오세요" 신호 보내기 (내용은 보내지 않음)
+  // 자료를 바꾼 뒤 같은 공유코드를 쓰는 다른 화면에 "새로 불러오세요" 신호 보내기 (내용은 보내지 않음)
   function notifyOthers() {
     try {
       if (share.channel && share.channelOk) share.channel.send({ type: "broadcast", event: "changed", payload: {} });
@@ -635,6 +653,83 @@
     }
     return r.error || "알 수 없는 오류가 났습니다.";
   }
+  async function callRpc(fn, args) {
+    try { return await share.client.rpc(fn, Object.assign({ p_room: ROOM, p_name: MY_NAME }, args)); }
+    catch (e) { return { error: e }; }
+  }
+
+  /* ---------- 급식: 인증키가 없으면 관리자 선생님이 올린 급식표를 씀 ---------- */
+  function applyServerMeals() {
+    if (HAS_KEY || !SHARE_ON || !srv.loaded) return;
+    const today = ymd(new Date());
+    const days = (srv.meals || []).filter((d) => d.date >= today && d.meals && d.meals.length);
+    if (days.length) {
+      state.mealDays = days;
+      state.mealSrc = "server";
+    } else if (state.mealSrc !== "keyless") {
+      loadKeylessMeal();
+    }
+  }
+  // 공유 급식표가 비어 있으면(방학 등) 인증키 없이 나이스에서 5건까지 가져오기
+  let keylessTried = false;
+  async function loadKeylessMeal() {
+    const code = srv.settings && srv.settings.schoolCode;
+    if (keylessTried) return;
+    keylessTried = true;
+    if (!code) { state.mealDays = state.mealDays || []; state.mealMsg = ""; renderMeal(new Date()); return; }
+    try {
+      await loadNeisMeal({ code, office: srv.settings.officeCode }, new Date());
+      state.mealSrc = "keyless";
+    } catch (e) {
+      state.mealMsg = "급식 정보를 불러오지 못했습니다.";
+    }
+    renderMeal(new Date());
+  }
+
+  // 관리자 PC: 인증키로 받은 급식표를 공유 서버에 올림 (인증키는 올라가지 않음)
+  const MEAL_UP_KEY = "dashboard.shared.mealUpload." + ROOM;
+  async function uploadMeals(school) {
+    if (!isAdmin() || !state.mealDays || !state.mealDays.length || !school) return;
+    const body = JSON.stringify(state.mealDays);
+    const sig = ymd(new Date()) + "|" + body.length + "|" + body.slice(0, 200) + body.slice(-200);
+    try { if (localStorage.getItem(MEAL_UP_KEY) === sig) return; } catch (e) { /* 무시 */ }
+    const res = await callRpc("admin_put_meals", {
+      p_pin: getPin(), p_days: state.mealDays,
+      p_school: { name: school.name, code: school.code, office: NEIS_CFG.officeCode || "C10" },
+    });
+    if (shareErrorText(res)) return;
+    try { localStorage.setItem(MEAL_UP_KEY, sig); } catch (e) { /* 무시 */ }
+    notifyOthers();
+  }
+
+  /* ---------- 관리자 등록 (share.js에 admin: true 가 있는 PC만) ---------- */
+  function updateAdminBar() {
+    const bar = $("adminBar");
+    if (!bar) return;
+    const need = IS_ADMIN_CFG && srv.loaded && (!getPin() || srv.admin !== MY_NAME);
+    bar.hidden = !need;
+    if (!need) return;
+    $("adminMsg").textContent = !NAME_OK
+      ? "관리자로 쓰려면 먼저 data.js의 teacherName에 내 이름을 넣어 주세요."
+      : srv.admin && srv.admin !== MY_NAME
+        ? `이 공유코드의 관리자는 이미 '${srv.admin}' 선생님입니다.`
+        : `관리자 등록: '${MY_NAME}' 선생님 비밀번호(숫자 4자리)를 넣어 주세요. 처음이면 지금 정하는 번호가 비밀번호가 됩니다.`;
+    $("adminForm").hidden = !NAME_OK || !!(srv.admin && srv.admin !== MY_NAME);
+  }
+  if ($("adminForm")) $("adminForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const pin = $("adminPin").value.trim();
+    if (!/^\d{4}$/.test(pin)) { $("adminMsg").textContent = "비밀번호는 숫자 4자리입니다."; return; }
+    const res = await callRpc("claim_admin", { p_pin: pin });
+    const err = shareErrorText(res);
+    if (err) { $("adminMsg").textContent = err; return; }
+    setPin(pin);
+    srv.admin = res.data.admin;
+    $("adminPin").value = "";
+    updateAdminBar();
+    if (state.school) uploadMeals(state.school);
+    loadShared();
+  });
 
   /* =================================================================
      일정 추가 창
@@ -647,14 +742,26 @@
   }
   function updateShareRow(forcePin) {
     $("evShareRow").hidden = !SHARE_ON;
-    const shared = SHARE_ON && whoValue() === "shared";
-    $("evPinWrap").hidden = !(forcePin || (shared && !getPin()));
+    $("evWhoSchool").hidden = !isAdmin();
+    const sharedRadio = document.querySelector('input[name="evWho"][value="shared"]');
+    sharedRadio.disabled = !NAME_OK;
+    if ((!NAME_OK && whoValue() === "shared") || (!isAdmin() && whoValue() === "school")) {
+      document.querySelector('input[name="evWho"][value="mine"]').checked = true;
+    }
+    const who = SHARE_ON ? whoValue() : "mine";
+    const needPin = who === "shared" || who === "school";
+    $("evPinWrap").hidden = !(forcePin || (needPin && !getPin()));
+    $("evHolidayWrap").hidden = who !== "school";
     $("evPin").placeholder = getPin() ? "숫자 4자리" : "처음이면 지금 정하기";
     $("evHint").textContent = !SHARE_ON
       ? '하루짜리 일정은 "끝"을 비워 두세요. 내가 추가한 일정은 이 컴퓨터 브라우저에 저장되고, 달력에 초록색으로 보입니다.'
-      : shared
-        ? `공유 일정은 같은 공유코드를 쓰는 모든 선생님 화면에 바로 나타납니다(주황색). '${MY_NAME}' 이름으로 올라가며, 넣은 사람만 지울 수 있어요.`
-        : "나만 보기 일정은 이 컴퓨터에만 저장되고, 달력에 초록색으로 보입니다.";
+      : who === "school"
+        ? "학교 일정은 모든 선생님 달력에 학교 학사일정으로 보입니다. (관리자만 넣고 지울 수 있어요)"
+        : who === "shared"
+          ? `공유 일정은 같은 공유코드를 쓰는 모든 선생님 화면에 바로 나타납니다(주황색). '${MY_NAME}' 이름으로 올라가며, 넣은 사람만 지울 수 있어요.`
+          : !NAME_OK
+            ? "공유 일정을 올리려면 data.js의 teacherName에 내 이름을 넣어 주세요. 지금은 이 컴퓨터에만 저장됩니다."
+            : "나만 보기 일정은 이 컴퓨터에만 저장되고, 달력에 초록색으로 보입니다.";
   }
   document.querySelectorAll('input[name="evWho"]').forEach((r) => r.addEventListener("change", () => { showMsg(""); updateShareRow(); }));
 
@@ -663,6 +770,7 @@
     $("evEnd").value = "";
     $("evEnd").min = $("evDate").value;
     $("evSkipWk").checked = false;
+    $("evHoliday").checked = false;
     $("evTitle").value = "";
     $("evPin").value = "";
     showMsg("");
@@ -675,19 +783,22 @@
     if (typeof dlg.close === "function") dlg.close(); else dlg.removeAttribute("open");
   }
 
-  // 공유 일정 지우기 (넣은 사람만)
-  async function deleteShared(id, btn) {
+  // 비밀번호: 저장된 것 → 입력 칸. 없으면 입력 칸을 보여 주고 null
+  function pinOrAsk(text) {
     const pin = getPin() || $("evPin").value.trim();
-    if (!/^\d{4}$/.test(pin)) {
-      showMsg("지우려면 아래 '내 비밀번호' 칸에 숫자 4자리를 넣고 다시 눌러 주세요.");
-      updateShareRow(true);
-      $("evPin").focus();
-      return;
-    }
+    if (/^\d{4}$/.test(pin)) return pin;
+    showMsg(text);
+    updateShareRow(true);
+    $("evPin").focus();
+    return null;
+  }
+
+  // 공유 일정 지우기 (넣은 사람 또는 관리자) / 학교 일정 지우기 (관리자)
+  async function deleteOnServer(kind, id, btn) {
+    const pin = pinOrAsk("지우려면 아래 '내 비밀번호' 칸에 숫자 4자리를 넣고 다시 눌러 주세요.");
+    if (!pin) return;
     btn.disabled = true;
-    let res;
-    try { res = await share.client.rpc("delete_event", { p_room: ROOM, p_name: MY_NAME, p_pin: pin, p_id: id }); }
-    catch (e) { res = { error: e }; }
+    const res = await callRpc(kind === "school" ? "admin_delete_school_event" : "delete_event", { p_pin: pin, p_id: id });
     const err = shareErrorText(res);
     if (err) {
       btn.disabled = false;
@@ -698,11 +809,21 @@
     setPin(pin);
     $("evPin").value = "";
     showMsg("");
-    share.events = share.events.filter((x) => x.id !== id);
+    if (kind === "school") srv.school = srv.school.filter((x) => x.id !== id);
+    else srv.shared = srv.shared.filter((x) => x.id !== id);
+    applySchool();
     updateShareRow();
-    refreshShareViews();
+    renderDialogList();
+    renderAll(new Date());
     notifyOthers();
     loadShared();
+  }
+
+  function delButton(label, onClick) {
+    const b = el("button", "ev-del", label);
+    b.type = "button";
+    b.addEventListener("click", () => onClick(b));
+    return b;
   }
 
   function renderDialogList() {
@@ -720,27 +841,27 @@
         const orig = myEvents.find((x) => x.id === e.id);
         const span = orig ? spanText(orig) : "";
         li.appendChild(el("span", "ev-src", "나만" + (span ? " · " + span : "")));
-        const del = el("button", "ev-del", span ? "전체 삭제" : "삭제");
-        del.type = "button";
-        del.addEventListener("click", () => {
+        li.appendChild(delButton(span ? "전체 삭제" : "삭제", () => {
           myEvents = myEvents.filter((x) => x.id !== e.id);
           saveMyEvents();
           renderDialogList();
           renderAll(new Date());
-        });
-        li.appendChild(del);
+        }));
       } else if (e.src === "shared") {
-        const orig = share.events.find((x) => x.id === e.id);
+        const orig = srv.shared.find((x) => x.id === e.id);
         const span = orig ? spanText(orig) : "";
         li.appendChild(el("span", "ev-src", `공유 · ${e.author}` + (span ? " · " + span : "")));
-        if (e.author === MY_NAME) {
-          const del = el("button", "ev-del", span ? "전체 삭제" : "삭제");
-          del.type = "button";
-          del.addEventListener("click", () => deleteShared(e.id, del));
-          li.appendChild(del);
+        if (NAME_OK && (e.author === MY_NAME || isAdmin())) {
+          li.appendChild(delButton(span ? "전체 삭제" : "삭제", (b) => deleteOnServer("shared", e.id, b)));
         }
       } else {
-        li.appendChild(el("span", "ev-src", e.src === "manual" ? "data.js" : "학교"));
+        const fromServer = e.src === "file" && typeof e.id === "string";
+        const orig = fromServer ? srv.school.find((x) => x.id === e.id) : null;
+        const span = orig ? spanText(orig) : "";
+        li.appendChild(el("span", "ev-src", (e.src === "manual" ? "data.js" : "학교") + (span ? " · " + span : "")));
+        if (fromServer && isAdmin()) {
+          li.appendChild(delButton(span ? "전체 삭제" : "삭제", (b) => deleteOnServer("school", e.id, b)));
+        }
       }
       ul.appendChild(li);
     });
@@ -763,26 +884,18 @@
     if (end && diffDays(parseDate(date), parseDate(end)) > 90) { alert("여러 날 일정은 90일까지 넣을 수 있습니다."); return; }
     const item = { id: uid(), date, title };
     if (end && end > date) { item.end = end; if ($("evSkipWk").checked) item.skipWeekend = true; }
+    const who = SHARE_ON ? whoValue() : "mine";
 
-    if (SHARE_ON && whoValue() === "shared") {
-      const pin = getPin() || $("evPin").value.trim();
-      if (!/^\d{4}$/.test(pin)) {
-        showMsg(getPin() ? "" : "처음 한 번만 '내 비밀번호'(숫자 4자리)를 정해 주세요. 내 공유 일정을 지울 때 씁니다.");
-        updateShareRow(true);
-        $("evPin").focus();
-        return;
-      }
+    if (who === "shared" || who === "school") {
+      const pin = pinOrAsk(getPin() ? "" : "처음 한 번만 '내 비밀번호'(숫자 4자리)를 정해 주세요. 내 공유 일정을 지울 때 씁니다.");
+      if (!pin) return;
       sending = true;
       const btn = $("evForm").querySelector('button[type="submit"]');
       btn.disabled = true;
       btn.textContent = "올리는 중…";
-      let res;
-      try {
-        res = await share.client.rpc("add_event", {
-          p_room: ROOM, p_name: MY_NAME, p_pin: pin, p_date: date,
-          p_end: item.end || null, p_skip: !!item.skipWeekend, p_title: title,
-        });
-      } catch (err) { res = { error: err }; }
+      const args = { p_pin: pin, p_date: date, p_end: item.end || null, p_skip: !!item.skipWeekend, p_title: title };
+      if (who === "school") args.p_holiday = $("evHoliday").checked;
+      const res = await callRpc(who === "school" ? "admin_add_school_event" : "add_event", args);
       sending = false;
       btn.disabled = false;
       btn.textContent = "추가";
@@ -790,7 +903,9 @@
       if (err) { showMsg(err); updateShareRow(true); return; }
       setPin(pin);
       $("evPin").value = "";
-      share.events.push({ id: res.data.id, date, end: item.end, skipWeekend: !!item.skipWeekend, title, author: MY_NAME });
+      const row = { id: res.data.id, date, end: item.end, skipWeekend: !!item.skipWeekend, title };
+      if (who === "school") { row.holiday = $("evHoliday").checked; srv.school.push(row); applySchool(); }
+      else { row.author = MY_NAME; srv.shared.push(row); }
       notifyOthers();
       loadShared();
     } else {
@@ -799,6 +914,7 @@
     }
     $("evEnd").value = "";
     $("evSkipWk").checked = false;
+    $("evHoliday").checked = false;
     $("evTitle").value = "";
     updateShareRow();
     renderDialogList();
@@ -1013,8 +1129,9 @@
   }
 
   async function loadNeis() {
-    if (!String(NEIS_CFG.apiKey || "").trim()) {
-      setNeisMsg("나이스 인증키 없음 · data.js에 적은 내용을 보여 주는 중");
+    if (!HAS_KEY) {
+      // 인증키가 없으면 급식은 공유 서버(관리자 선생님이 올린 급식표)에서 받습니다
+      setNeisMsg(SHARE_ON ? "학교 자료: 공유 서버" : "나이스 인증키 없음 · data.js에 적은 내용을 보여 주는 중");
       return;
     }
     setNeisMsg("나이스에서 불러오는 중…");
@@ -1034,7 +1151,7 @@
       const f = await loadNeisEvents(school, now);
       const from = ymd(calendarStart(now)), to = ymd(addDays(calendarStart(now), 13));
       const n = state.neisEvents.filter((e) => e.date >= from && e.date <= to && !isHidden(e.title)).length;
-      parts.push(FILE_EVENTS.length ? "학사일정: 학교 파일 사용" : `학사일정 ✓(2주 ${n}건)` + (f === "stale" ? "(저장본)" : ""));
+      parts.push(FILE_EVENTS.length ? "학사일정: 학교 자료 사용" : `학사일정 ✓(2주 ${n}건)` + (f === "stale" ? "(저장본)" : ""));
     } catch (e) {
       failed = true;
       parts.push(`학사일정 ✗(${e.message})`);
@@ -1042,6 +1159,8 @@
     if (SCHOOL.showMeal !== false) {
       try {
         const f = await loadNeisMeal(school, now);
+        state.school = school;
+        uploadMeals(school);   // 관리자 PC면 급식표를 공유 서버에 올림
         parts.push("급식 ✓" + (f === "stale" ? "(저장본)" : ""));
       } catch (e) {
         failed = true;
@@ -1082,6 +1201,12 @@
   }
 
   renderShortcuts();
+  if (!HAS_KEY && srv.loaded) {   // 지난번 받은 공유 급식표를 먼저 보여 줌
+    const t = ymd(started);
+    const d = (srv.meals || []).filter((x) => x.date >= t);
+    if (d.length) state.mealDays = d;
+  }
+  updateAdminBar();
   renderAll(started);
   lastMinuteKey = `${started.getHours()}:${started.getMinutes()}`;
   setInterval(tick, 1000);

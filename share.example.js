@@ -10,4 +10,5 @@ const SHARE = {
   url: "",    // 예) https://xxxx.supabase.co
   key: "",    // Supabase의 publishable 키
   code: "",   // 함께 쓸 사람끼리 정한 공유코드 (8글자 이상)
+  // admin: true,   // 관리자 PC에만 넣습니다 (다른 선생님께 드리는 파일에는 넣지 마세요)
 };
