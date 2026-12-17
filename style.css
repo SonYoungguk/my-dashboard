@@ -567,3 +567,104 @@ body {
   background: var(--danger); color: #fff;
 }
 .set-danger:disabled { opacity: 0.6; }
+
+/* ===================================================================
+   휴대폰 · 세로 태블릿: 한 줄로 쌓고 아래로 스크롤
+   =================================================================== */
+.cal-wd { display: none; }
+
+@media (max-width: 900px), (orientation: portrait) and (max-width: 1200px) {
+  :root { font-size: 16px; }
+  html, body { height: auto; }
+  body {
+    height: auto; min-height: 100vh; overflow: auto;
+    display: flex; flex-direction: column; gap: 0.8rem;
+    padding: 0.8rem 0.8rem calc(1.2rem + env(safe-area-inset-bottom));
+    word-break: keep-all;
+  }
+
+  /* 상단: 날짜 | 시계, 그 아래 수업 상태 */
+  .top { grid-template-columns: 1fr auto; gap: 0.6rem 1rem; padding: 0.2rem; }
+  .school { font-size: 0.85rem; }
+  .date { font-size: 1.45rem; line-height: 1.2; }
+  .date .dow { margin-left: 0.25rem; }
+  .clock { font-size: 2.4rem; justify-self: end; }
+  .status { grid-column: 1 / -1; justify-self: stretch; min-width: 0; text-align: left; padding: 0.7rem 1rem; }
+  .status-main { font-size: 1.25rem; }
+  .status-sub, .status-next { font-size: 0.95rem; }
+
+  /* 카드는 한 줄씩: 학사일정 → 시간표 → 급식 → 업무 */
+  .grid { display: flex; flex-direction: column; gap: 0.8rem; }
+  .calendar-card { order: 1; }
+  .tt-card { order: 2; }
+  .meal-card { order: 3; }
+  .tasks-card { order: 4; }
+  .card { padding: 0.9rem 1rem; }
+  .card-head { flex-wrap: wrap; gap: 0.3rem 0.6rem; }
+  .card-head h2 { font-size: 1.2rem; }
+  .card-note { font-size: 0.8rem; }
+
+  /* 달력 → 날짜별 목록 */
+  .calendar { display: flex; flex-direction: column; gap: 0.3rem; }
+  .calendar-card .card-head .card-note { order: 3; flex-basis: 100%; margin-left: 0; }
+  .calendar-card .card-head .add-ev-btn { margin-left: auto; font-size: 0.9rem; padding: 0.4rem 0.8rem; }
+  .cal-dow { display: none; }
+  .cal-day { display: grid; grid-template-columns: 6.4rem 1fr; gap: 0 0.7rem; align-items: start; padding: 0.5rem 0.7rem; min-height: 2.6rem; }
+  .cal-head { grid-column: 1; grid-row: 1 / span 20; flex-wrap: wrap; gap: 0.15rem 0.35rem; }
+  .cal-num { font-size: 1rem; }
+  .cal-wd { display: inline; font-size: 0.9rem; font-weight: 700; color: var(--muted); }
+  .cal-day.sat .cal-wd { color: #5b7fa8; }
+  .cal-day.sun .cal-wd, .cal-day.off .cal-wd { color: var(--danger); }
+  .cal-day > .cal-ev { grid-column: 2; font-size: 0.95rem; }
+  .cal-day > .cal-ev + .cal-ev { margin-top: 0.3rem; }
+  .cal-minor { flex-basis: 100%; margin-left: 0; white-space: normal; font-size: 0.72rem; line-height: 1.3; }
+  .cal-day.past { display: none; }               /* 지난 날은 숨김 */
+  .cal-day:hover::after { content: none; }
+
+  /* 시간표 */
+  .tt { font-size: 0.95rem; border-spacing: 0.2rem; }
+  .tt th, .tt td { padding: 0.3rem 0.1rem; }
+  .tt tbody th { width: 2rem; }
+
+  /* 급식 */
+  .meal-card, .meal { overflow: visible; }
+  .meal-day .meal-dishes .dish { font-size: 1rem; }
+  .meal-day + .meal-day .meal-dishes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .meal-day + .meal-day .meal-dishes .dish { font-size: 0.92rem; }
+
+  /* 업무 */
+  .task-form { flex-wrap: wrap; }
+  .task-form input[type="text"] { flex: 1 1 100%; }
+  .task-form input[type="date"] { flex: 1; width: auto; }
+  .scroll { overflow: visible; -webkit-mask-image: none; mask-image: none; padding-bottom: 0; }
+  .tasks li { font-size: 1rem; }
+
+  /* 아래: D-day 위, 바로가기 버튼 격자 */
+  .bottom { flex-direction: column-reverse; align-items: stretch; gap: 0.8rem; }
+  .ddays { flex-wrap: wrap; }
+  .dday { flex: 1 1 auto; align-items: center; padding: 0.55rem 0.9rem; }
+  .dday .nm { white-space: nowrap; }
+  .dday .cnt { margin-left: auto; font-size: 1.5rem; white-space: nowrap; }
+  .shortcuts { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: 0.5rem; }
+  .shortcuts a, .shortcuts .set-link { font-size: 1rem; padding: 0.6rem 0.8rem; min-width: 0; }
+  .shortcuts a { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .neis-state { position: static; text-align: right; padding: 0 0.2rem; }
+  .neis-state.bad { position: static; transform: none; max-width: none; text-align: left; }
+  .admin-bar { flex-wrap: wrap; width: 94vw; }
+}
+@media (max-width: 360px) {
+  .date { font-size: 1.2rem; }
+  .clock { font-size: 2rem; }
+  .cal-day { grid-template-columns: 5.4rem 1fr; }
+  .tasks .tk-due { font-size: 0.75em; }
+
+  /* 창(일정 추가 · 설정) */
+  .ev-dialog { width: 96vw; max-height: 92vh; overflow-y: auto; padding: 1rem; }
+  .ev-share .ev-pin { margin-left: 0; }
+  .set-row { flex-wrap: wrap; gap: 0.3rem 0.7rem; }
+  .set-row span { width: 100%; }
+  .set-item .si-name { width: 6.5rem; }
+  .set-room .set-item { flex-wrap: wrap; }
+  .set-room .set-item input { flex: 1 1 100%; }
+}

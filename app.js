@@ -305,6 +305,7 @@
       const head = el("div", "cal-head");
       const showMonth = i === 0 || d.getDate() === 1;
       head.appendChild(el("span", "cal-num", showMonth ? `${d.getMonth() + 1}/${d.getDate()}` : String(d.getDate())));
+      head.appendChild(el("span", "cal-wd", "일월화수목금토"[d.getDay()]));   // 휴대폰 화면에서만 보임
       if (gap === 0) head.appendChild(el("span", "cal-tag", "오늘"));
       else if (gap === 1) head.appendChild(el("span", "cal-tag soft", "내일"));
       cell.appendChild(head);
