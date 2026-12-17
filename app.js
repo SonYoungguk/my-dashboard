@@ -585,13 +585,14 @@
 
   function updateShareStatus() {
     if (!SHARE_ON) return;
-    share.status = share.loadOk === false ? "bad" : share.loadOk && share.channelOk ? "live" : share.loadOk ? "poll" : "loading";
+    share.status = share.moved ? "moved" : share.loadOk === false ? "bad" : share.loadOk && share.channelOk ? "live" : share.loadOk ? "poll" : "loading";
   }
   function shareStatusText() {
     if (!SHARE_ON) return null;
     switch (share.status) {
       case "live": return { text: "● 공유 실시간", tip: "다른 선생님이 넣은 공유 일정이 바로 나타납니다" };
       case "poll": return { text: "● 공유", tip: "실시간 연결을 다시 시도하는 중입니다. 그동안 5분마다 새 일정을 확인합니다" };
+      case "moved": return { text: "○ 공유코드 바뀜", tip: "관리자 선생님께 새 공유코드를 받아 ⚙ 설정에 넣어 주세요" };
       case "bad": return { text: "○ 공유 연결 안 됨", tip: "인터넷 연결을 확인해 주세요." + (srv.at ? ` ${srv.at}에 받은 자료를 보여 주는 중` : "") };
       default: return { text: "○ 공유 연결 중", tip: "" };
     }
@@ -603,6 +604,16 @@
       const { data, error } = await share.client.rpc("get_all", { p_room: ROOM, p_name: MY_NAME });
       if (error) throw error;
       const d = data || {};
+      const empty = !(d.school && d.school.length) && !d.admin && !(d.settings && d.settings.periods);
+      if (empty && srv.loaded && ((srv.school && srv.school.length) || srv.admin)) {
+        // 관리자가 공유코드를 바꾼 경우: 지난번 받은 자료는 그대로 두고 안내
+        share.moved = true;
+        share.loadOk = true;
+        updateShareStatus();
+        setNeisMsg("공유코드가 바뀌었습니다. 관리자 선생님께 새 코드를 받아 [⚙ 설정]에 넣어 주세요.", true);
+        renderCalendar(new Date());
+        return;
+      }
       srv.shared = d.shared || [];
       srv.school = d.school || [];
       srv.meals = d.meals || [];
@@ -1299,6 +1310,8 @@
     $("setSchool").value = USER.schoolName || "";
     $("setKey").value = USER.apiKey || "";
     $("setAdmin").checked = !!USER.admin;
+    $("setRoomBox").hidden = !isAdmin();
+    $("setNewRoom").value = "";
     $("setAdminBox").open = !first && !!(USER.admin || USER.apiKey);
     ["setLinksBox", "setDdaysBox", "setViewBox"].forEach((id) => { $(id).open = !first; });
     $("setIntro").textContent = first
@@ -1370,7 +1383,40 @@
     if (school) next.schoolName = school;
     if (key) next.apiKey = key;
     if ($("setAdmin").checked) next.admin = true;
-    try { localStorage.setItem(SET_KEY, JSON.stringify(next)); } catch (err) { setMsg("이 브라우저에 저장하지 못했습니다."); return; }
+    try {
+      const pin = getPin();
+      if (pin && (code !== ROOM || name !== MY_NAME)) localStorage.setItem("dashboard.shared.pin." + code + "." + name, pin);
+      localStorage.setItem(SET_KEY, JSON.stringify(next));
+    } catch (err) { setMsg("이 브라우저에 저장하지 못했습니다."); return; }
+    location.reload();
+  });
+
+  // 관리자: 공유코드 바꾸기
+  function randomRoom() {
+    const abc = "abcdefghijkmnpqrstuvwxyz23456789";   // 헷갈리는 글자(l, o, 0, 1) 뺌
+    const buf = new Uint32Array(20);
+    (window.crypto || window.msCrypto).getRandomValues(buf);
+    const ch = Array.from(buf, (x) => abc[x % abc.length]).join("");
+    return ch.match(/.{5}/g).join("-");
+  }
+  $("setGenRoom").addEventListener("click", () => { $("setNewRoom").value = randomRoom(); setMsg(""); });
+  $("setDoRoom").addEventListener("click", async () => {
+    const n = $("setNewRoom").value.trim();
+    if (!/^[A-Za-z0-9_-]{8,60}$/.test(n)) { setMsg("새 공유코드는 영문·숫자·-·_ 로 8글자 이상이어야 합니다. [자동 만들기]를 눌러도 됩니다."); $("setNewRoom").focus(); return; }
+    if (n === ROOM) { setMsg("지금 쓰는 코드와 같습니다."); return; }
+    if (!isAdmin()) { setMsg("관리자 등록이 된 컴퓨터에서만 바꿀 수 있습니다."); return; }
+    if (!confirm(`공유코드를 바꿀까요?\n\n새 코드: ${n}\n\n바꾸면 다른 선생님 화면에는 "공유코드가 바뀌었습니다" 안내가 뜨고,\n모두 ⚙ 설정에서 새 코드를 다시 넣어야 합니다.`)) return;
+    $("setDoRoom").disabled = true;
+    const res = await callRpc("admin_change_room", { p_pin: getPin(), p_new: n });
+    $("setDoRoom").disabled = false;
+    const err = shareErrorText(res);
+    if (err) { setMsg(err); return; }
+    try {
+      localStorage.setItem("dashboard.shared.pin." + n + "." + MY_NAME, getPin());
+      localStorage.setItem(SET_KEY, JSON.stringify(Object.assign({}, USER, { name: MY_NAME, code: n })));
+    } catch (e2) { /* 무시 */ }
+    notifyOthers();   // 다른 화면이 바로 다시 불러와 "코드 바뀜" 안내를 띄우도록
+    alert(`공유코드가 바뀌었습니다.\n\n새 공유코드: ${n}\n\n선생님들께 새 코드를 알려 주세요. (이 컴퓨터는 새 코드로 바꿔 두었습니다)`);
     location.reload();
   });
   ["setName", "setCode"].forEach((id) => $(id).addEventListener("input", () => { delete $("setForm").dataset.warned; }));

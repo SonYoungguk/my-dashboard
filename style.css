@@ -555,3 +555,15 @@ body {
   margin-top: 0.45rem; font: inherit; font-size: 0.85rem; font-weight: 600; color: var(--accent);
   background: var(--accent-soft); border: none; border-radius: 0.45rem; padding: 0.3rem 0.7rem; cursor: pointer;
 }
+
+/* 설정 창 — 공유코드 바꾸기 (관리자) */
+.set-room { margin-top: 0.9rem; padding-top: 0.7rem; border-top: 1px dashed var(--line); }
+.set-sub { font-weight: 700; color: var(--text); font-size: 0.9rem; }
+.set-note { font-size: 0.8rem; color: var(--muted); margin: 0.25rem 0 0.45rem; line-height: 1.45; }
+.set-room .set-add { margin-top: 0; white-space: nowrap; }
+.set-danger {
+  flex: none; font: inherit; font-size: 0.85rem; font-weight: 700; white-space: nowrap;
+  padding: 0.3rem 0.8rem; border: none; border-radius: 0.45rem; cursor: pointer;
+  background: var(--danger); color: #fff;
+}
+.set-danger:disabled { opacity: 0.6; }

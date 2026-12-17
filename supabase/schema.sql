@@ -251,3 +251,30 @@ grant execute on function public.delete_event(text,text,text,uuid) to anon;
 grant execute on function public.admin_add_school_event(text,text,text,date,date,boolean,text,boolean) to anon;
 grant execute on function public.admin_delete_school_event(text,text,text,uuid) to anon;
 grant execute on function public.admin_put_meals(text,text,text,jsonb,jsonb) to anon;
+
+-- 관리자: 공유코드 바꾸기 (모든 자료를 새 코드로 옮김)
+create or replace function public.admin_change_room(p_room text, p_name text, p_pin text, p_new text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare e text; n text := trim(coalesce(p_new, ''));
+begin
+  e := public._check_admin(p_room, p_name, p_pin);
+  if e is not null then return jsonb_build_object('ok', false, 'error', e); end if;
+  if char_length(n) not between 8 and 60 or n !~ '^[A-Za-z0-9_-]+$' then
+    return jsonb_build_object('ok', false, 'error', '새 공유코드는 영문·숫자·-·_ 로 8~60글자여야 합니다');
+  end if;
+  if n = p_room then return jsonb_build_object('ok', false, 'error', '지금 코드와 같습니다'); end if;
+  if exists (select 1 from public.rooms where room = n) or exists (select 1 from public.members where room = n)
+     or exists (select 1 from public.school_events where room = n) or exists (select 1 from public.timetables where room = n)
+     or exists (select 1 from public.shared_events where room = n) or exists (select 1 from public.meals where room = n) then
+    return jsonb_build_object('ok', false, 'error', '이미 쓰이고 있는 코드입니다. 다른 코드를 적어 주세요');
+  end if;
+  update public.rooms set room = n, updated_at = now() where room = p_room;
+  update public.members set room = n where room = p_room;
+  update public.school_events set room = n where room = p_room;
+  update public.timetables set room = n where room = p_room;
+  update public.shared_events set room = n where room = p_room;
+  update public.meals set room = n where room = p_room;
+  return jsonb_build_object('ok', true, 'room', n);
+end $$;
+revoke all on function public.admin_change_room(text, text, text, text) from public;
+grant execute on function public.admin_change_room(text, text, text, text) to anon;
