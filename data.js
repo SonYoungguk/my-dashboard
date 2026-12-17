@@ -73,6 +73,7 @@ const MY = {
     { name: "Claude",     url: "https://claude.ai" },
     { name: "Google",     url: "https://www.google.com" },
     { name: "YouTube",    url: "https://www.youtube.com" },
+    { name: "부산 eVPN",  url: "https://evpn.pen.go.kr" },
   ],
 };
 

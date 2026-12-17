@@ -211,13 +211,13 @@
   function mergedEvents() {
     const list = [];
     const seen = new Set();
-    const add = (date, title, holiday, src, minor, id) => {
+    const add = (date, title, holiday, src, minor, id, author) => {
       title = String(title || "").trim();
       if (!date || !title || isHidden(title)) return;
       const key = date + "|" + title.replace(/\s/g, "");
       if (seen.has(key)) return;
       seen.add(key);
-      list.push({ date, title, holiday: !!holiday, src, minor: !!minor, id });
+      list.push({ date, title, holiday: !!holiday, src, minor: !!minor, id, author });
     };
     FILE_EVENTS.forEach((e) => add(e.date, e.title, e.holiday, "file", e.minor));
     if (!FILE_EVENTS.length || SCHOOL.showNeisEvents) {
@@ -227,6 +227,7 @@
       const d = parseDate(e.date);
       if (d) add(ymd(d), e.title, e.holiday, "manual");
     });
+    sharedEvents().forEach((e) => expandMyEvent(e).forEach((x) => add(x.date, x.title, false, "shared", false, e.id, e.author)));
     myEvents.forEach((e) => expandMyEvent(e).forEach((x) => add(x.date, x.title, false, "mine", false, e.id)));
     return list.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   }
@@ -270,8 +271,10 @@
       cell.appendChild(head);
 
       items.filter((e) => !e.minor).forEach((e) => {
-        const ev = el("div", "cal-ev" + (e.holiday ? " holiday" : "") + (e.src === "manual" ? " manual" : "") + (e.src === "mine" ? " mine" : ""), e.title);
+        const ev = el("div", "cal-ev" + (e.holiday ? " holiday" : "") + (e.src === "manual" ? " manual" : "") +
+          (e.src === "mine" ? " mine" : "") + (e.src === "shared" ? " shared" : ""), e.title);
         if (e.src === "manual") ev.title = "data.js에 직접 적은 일정";
+        if (e.src === "shared") ev.title = `공유 일정 · ${e.author} 선생님이 넣음`;
         cell.appendChild(ev);
       });
       // 매주 반복되는 수업 표시는 날짜 옆에 작게
@@ -289,6 +292,12 @@
     const end = addDays(start, 13);
     const srcName = FILE_EVENTS.length ? "학교 학사일정 파일" : state.neisEvents ? "나이스 학사일정" : "";
     $("eventsNote").textContent = `${md(start)} ~ ${md(end)}` + (srcName ? " · " + srcName : "");
+    const st = shareStatusText();
+    if (st) {
+      const s = el("span", "share-state " + share.status, st.text);
+      s.title = st.tip;
+      $("eventsNote").appendChild(s);
+    }
   }
 
   /* =================================================================
@@ -517,13 +526,147 @@
     return b && b > a ? `${md(a)}~${md(b)}` : "";
   }
 
+  /* =================================================================
+     공유 일정 — share.js의 공유코드가 같은 선생님끼리 실시간으로 함께 봅니다
+     (서버: Supabase. 일정 추가·삭제는 이름 + 비밀번호 4자리로 확인)
+     ================================================================= */
+  const SH = typeof SHARE !== "undefined" ? SHARE : null;
+  const SHARE_ON = !!(SH && /^https:\/\//i.test(String(SH.url || "")) && String(SH.key || "").trim() &&
+    String(SH.code || "").trim().length >= 8 && typeof supabase !== "undefined" && supabase.createClient);
+  const ROOM = SHARE_ON ? String(SH.code).trim() : "";
+  const MY_NAME = String(MY.teacherName || "").trim();
+  const SH_CACHE = "dashboard.shared.cache." + ROOM;
+  const PIN_KEY = "dashboard.shared.pin." + ROOM + "." + MY_NAME;
+  const share = { status: SHARE_ON ? "loading" : "off", events: [], at: "", client: null, channel: null, channelOk: false, loadOk: null, timer: null };
+  try {
+    const c = JSON.parse(localStorage.getItem(SH_CACHE) || "null");
+    if (SHARE_ON && c && Array.isArray(c.events)) { share.events = c.events; share.at = c.at || ""; }
+  } catch (e) { /* 무시 */ }
+
+  function sharedEvents() { return SHARE_ON ? share.events : []; }
+  function getPin() { try { return localStorage.getItem(PIN_KEY) || ""; } catch (e) { return ""; } }
+  function setPin(v) { try { if (v) localStorage.setItem(PIN_KEY, v); else localStorage.removeItem(PIN_KEY); } catch (e) { /* 무시 */ } }
+
+  function updateShareStatus() {
+    if (!SHARE_ON) return;
+    share.status = share.loadOk === false ? "bad" : share.loadOk && share.channelOk ? "live" : share.loadOk ? "poll" : "loading";
+  }
+  function shareStatusText() {
+    if (!SHARE_ON) return null;
+    switch (share.status) {
+      case "live": return { text: "● 공유 실시간", tip: "다른 선생님이 넣은 공유 일정이 바로 나타납니다" };
+      case "poll": return { text: "● 공유", tip: "실시간 연결을 다시 시도하는 중입니다. 그동안 5분마다 새 일정을 확인합니다" };
+      case "bad": return { text: "○ 공유 연결 안 됨", tip: "인터넷 연결을 확인해 주세요." + (share.at ? ` ${share.at}에 받은 일정을 보여 주는 중` : "") };
+      default: return { text: "○ 공유 연결 중", tip: "" };
+    }
+  }
+  function refreshShareViews() {
+    renderCalendar(new Date());
+    if (dlg.open) renderDialogList();
+  }
+
+  async function loadShared() {
+    if (!SHARE_ON) return;
+    try {
+      const { data, error } = await share.client.rpc("list_events", { p_room: ROOM });
+      if (error) throw error;
+      share.events = (data || []).map((r) => ({
+        id: r.id, date: r.date, end: r.end_date || undefined, skipWeekend: !!r.skip_weekend, title: r.title, author: r.author,
+      }));
+      const t = new Date();
+      share.at = `${pad(t.getHours())}:${pad(t.getMinutes())}`;
+      share.loadOk = true;
+      try { localStorage.setItem(SH_CACHE, JSON.stringify({ events: share.events, at: share.at })); } catch (e) { /* 무시 */ }
+    } catch (e) {
+      share.loadOk = false;
+    }
+    updateShareStatus();
+    refreshShareViews();
+  }
+  // 신호가 여러 번 한꺼번에 와도 한 번만 불러오기
+  function scheduleShared() {
+    clearTimeout(share.timer);
+    share.timer = setTimeout(loadShared, 300);
+  }
+
+  function startShare() {
+    if (!SHARE_ON) return;
+    try {
+      share.client = supabase.createClient(String(SH.url).trim(), String(SH.key).trim(), {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      });
+      share.channel = share.client.channel("dash-" + ROOM);
+      share.channel
+        .on("broadcast", { event: "changed" }, scheduleShared)
+        .subscribe((st) => {
+          const ok = st === "SUBSCRIBED";
+          // 다시 연결되면 그사이 바뀐 일정을 받아 온다
+          if (ok && !share.channelOk && share.loadOk !== null) scheduleShared();
+          share.channelOk = ok;
+          updateShareStatus();
+          renderCalendar(new Date());
+        });
+    } catch (e) {
+      share.loadOk = false;
+      updateShareStatus();
+      return;
+    }
+    loadShared();
+    setInterval(loadShared, 5 * 60 * 1000);   // 혹시 신호를 놓쳐도 5분마다 확인
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) scheduleShared(); });
+    window.addEventListener("online", scheduleShared);
+  }
+
+  // 일정을 바꾼 뒤 같은 공유코드를 쓰는 다른 화면에 "새로 불러오세요" 신호 보내기 (내용은 보내지 않음)
+  function notifyOthers() {
+    try {
+      if (share.channel && share.channelOk) share.channel.send({ type: "broadcast", event: "changed", payload: {} });
+    } catch (e) { /* 신호를 못 보내도 5분 안에 다른 화면이 스스로 확인 */ }
+  }
+
+  // 서버 호출 결과 정리: 성공이면 null, 아니면 안내 문구
+  function shareErrorText(res) {
+    if (res.error) return "공유 서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.";
+    const r = res.data || {};
+    if (r.ok) return null;
+    if (r.error === "PIN_WRONG") {
+      setPin("");
+      return `'${MY_NAME}' 이름으로 정한 비밀번호와 다릅니다. 다시 넣어 주세요.\n(다른 선생님과 이름이 겹친다면 data.js의 teacherName을 바꿔 주세요)`;
+    }
+    return r.error || "알 수 없는 오류가 났습니다.";
+  }
+
+  /* =================================================================
+     일정 추가 창
+     ================================================================= */
   const dlg = $("eventDialog");
+  const whoValue = () => (document.querySelector('input[name="evWho"]:checked') || {}).value || "mine";
+  function showMsg(text) {
+    $("evMsg").textContent = text || "";
+    $("evMsg").hidden = !text;
+  }
+  function updateShareRow(forcePin) {
+    $("evShareRow").hidden = !SHARE_ON;
+    const shared = SHARE_ON && whoValue() === "shared";
+    $("evPinWrap").hidden = !(forcePin || (shared && !getPin()));
+    $("evPin").placeholder = getPin() ? "숫자 4자리" : "처음이면 지금 정하기";
+    $("evHint").textContent = !SHARE_ON
+      ? '하루짜리 일정은 "끝"을 비워 두세요. 내가 추가한 일정은 이 컴퓨터 브라우저에 저장되고, 달력에 초록색으로 보입니다.'
+      : shared
+        ? `공유 일정은 같은 공유코드를 쓰는 모든 선생님 화면에 바로 나타납니다(주황색). '${MY_NAME}' 이름으로 올라가며, 넣은 사람만 지울 수 있어요.`
+        : "나만 보기 일정은 이 컴퓨터에만 저장되고, 달력에 초록색으로 보입니다.";
+  }
+  document.querySelectorAll('input[name="evWho"]').forEach((r) => r.addEventListener("change", () => { showMsg(""); updateShareRow(); }));
+
   function openEventDialog(dateKey) {
     $("evDate").value = dateKey || ymd(new Date());
     $("evEnd").value = "";
     $("evEnd").min = $("evDate").value;
     $("evSkipWk").checked = false;
     $("evTitle").value = "";
+    $("evPin").value = "";
+    showMsg("");
+    updateShareRow();
     renderDialogList();
     if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
     setTimeout(() => $("evTitle").focus(), 0);
@@ -531,6 +674,37 @@
   function closeEventDialog() {
     if (typeof dlg.close === "function") dlg.close(); else dlg.removeAttribute("open");
   }
+
+  // 공유 일정 지우기 (넣은 사람만)
+  async function deleteShared(id, btn) {
+    const pin = getPin() || $("evPin").value.trim();
+    if (!/^\d{4}$/.test(pin)) {
+      showMsg("지우려면 아래 '내 비밀번호' 칸에 숫자 4자리를 넣고 다시 눌러 주세요.");
+      updateShareRow(true);
+      $("evPin").focus();
+      return;
+    }
+    btn.disabled = true;
+    let res;
+    try { res = await share.client.rpc("delete_event", { p_room: ROOM, p_name: MY_NAME, p_pin: pin, p_id: id }); }
+    catch (e) { res = { error: e }; }
+    const err = shareErrorText(res);
+    if (err) {
+      btn.disabled = false;
+      showMsg(err);
+      updateShareRow(true);
+      return;
+    }
+    setPin(pin);
+    $("evPin").value = "";
+    showMsg("");
+    share.events = share.events.filter((x) => x.id !== id);
+    updateShareRow();
+    refreshShareViews();
+    notifyOthers();
+    loadShared();
+  }
+
   function renderDialogList() {
     const dateKey = $("evDate").value;
     const d = parseDate(dateKey);
@@ -540,12 +714,12 @@
     const items = mergedEvents().filter((e) => e.date === dateKey);
     if (!items.length) ul.appendChild(el("li", "ev-none", "이 날은 일정이 없습니다."));
     items.forEach((e) => {
-      const li = el("li", e.src === "mine" ? "mine" : "");
+      const li = el("li", e.src === "mine" || e.src === "shared" ? e.src : "");
       li.appendChild(el("span", "ev-t", e.title));
       if (e.src === "mine") {
         const orig = myEvents.find((x) => x.id === e.id);
         const span = orig ? spanText(orig) : "";
-        if (span) li.appendChild(el("span", "ev-src", span));
+        li.appendChild(el("span", "ev-src", "나만" + (span ? " · " + span : "")));
         const del = el("button", "ev-del", span ? "전체 삭제" : "삭제");
         del.type = "button";
         del.addEventListener("click", () => {
@@ -555,6 +729,16 @@
           renderAll(new Date());
         });
         li.appendChild(del);
+      } else if (e.src === "shared") {
+        const orig = share.events.find((x) => x.id === e.id);
+        const span = orig ? spanText(orig) : "";
+        li.appendChild(el("span", "ev-src", `공유 · ${e.author}` + (span ? " · " + span : "")));
+        if (e.author === MY_NAME) {
+          const del = el("button", "ev-del", span ? "전체 삭제" : "삭제");
+          del.type = "button";
+          del.addEventListener("click", () => deleteShared(e.id, del));
+          li.appendChild(del);
+        }
       } else {
         li.appendChild(el("span", "ev-src", e.src === "manual" ? "data.js" : "학교"));
       }
@@ -566,8 +750,11 @@
     if ($("evEnd").value && $("evEnd").value < $("evDate").value) $("evEnd").value = "";
     renderDialogList();
   });
-  $("evForm").addEventListener("submit", (e) => {
+  let sending = false;
+  $("evForm").addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (sending) return;
+    showMsg("");
     const title = $("evTitle").value.trim();
     const date = $("evDate").value;
     if (!title || !parseDate(date)) { $("evTitle").focus(); return; }
@@ -576,11 +763,44 @@
     if (end && diffDays(parseDate(date), parseDate(end)) > 90) { alert("여러 날 일정은 90일까지 넣을 수 있습니다."); return; }
     const item = { id: uid(), date, title };
     if (end && end > date) { item.end = end; if ($("evSkipWk").checked) item.skipWeekend = true; }
-    myEvents.push(item);
+
+    if (SHARE_ON && whoValue() === "shared") {
+      const pin = getPin() || $("evPin").value.trim();
+      if (!/^\d{4}$/.test(pin)) {
+        showMsg(getPin() ? "" : "처음 한 번만 '내 비밀번호'(숫자 4자리)를 정해 주세요. 내 공유 일정을 지울 때 씁니다.");
+        updateShareRow(true);
+        $("evPin").focus();
+        return;
+      }
+      sending = true;
+      const btn = $("evForm").querySelector('button[type="submit"]');
+      btn.disabled = true;
+      btn.textContent = "올리는 중…";
+      let res;
+      try {
+        res = await share.client.rpc("add_event", {
+          p_room: ROOM, p_name: MY_NAME, p_pin: pin, p_date: date,
+          p_end: item.end || null, p_skip: !!item.skipWeekend, p_title: title,
+        });
+      } catch (err) { res = { error: err }; }
+      sending = false;
+      btn.disabled = false;
+      btn.textContent = "추가";
+      const err = shareErrorText(res);
+      if (err) { showMsg(err); updateShareRow(true); return; }
+      setPin(pin);
+      $("evPin").value = "";
+      share.events.push({ id: res.data.id, date, end: item.end, skipWeekend: !!item.skipWeekend, title, author: MY_NAME });
+      notifyOthers();
+      loadShared();
+    } else {
+      myEvents.push(item);
+      saveMyEvents();
+    }
     $("evEnd").value = "";
     $("evSkipWk").checked = false;
-    saveMyEvents();
     $("evTitle").value = "";
+    updateShareRow();
     renderDialogList();
     renderAll(new Date());
     $("evTitle").focus();
@@ -867,6 +1087,7 @@
   setInterval(tick, 1000);
   loadNeis();
   setInterval(loadNeis, 3 * 60 * 60 * 1000);   // 3시간마다 나이스 다시 확인
+  startShare();   // 공유 일정 연결
 
   /* ---------- data.js 오류 안내 ---------- */
   function showDataError() {

@@ -96,16 +96,24 @@
         <label>끝 <input type="date" id="evEnd" title="하루짜리 일정이면 비워 두세요"></label>
         <label class="ev-skip"><input type="checkbox" id="evSkipWk"> 주말 빼기</label>
       </div>
+      <div class="ev-share" id="evShareRow" hidden>
+        <label><input type="radio" name="evWho" value="shared" checked> 모두에게 공유</label>
+        <label><input type="radio" name="evWho" value="mine"> 나만 보기</label>
+        <label class="ev-pin" id="evPinWrap" hidden>내 비밀번호 <input type="password" id="evPin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="숫자 4자리"></label>
+      </div>
       <div class="ev-row">
         <input type="text" id="evTitle" placeholder="일정 내용 입력 후 Enter" maxlength="60">
         <button type="submit">추가</button>
       </div>
     </form>
-    <p class="ev-hint">하루짜리 일정은 "끝"을 비워 두세요. 내가 추가한 일정은 이 컴퓨터 브라우저에 저장되고, 달력에 초록색으로 보입니다.</p>
+    <p class="ev-msg" id="evMsg" hidden></p>
+    <p class="ev-hint" id="evHint">하루짜리 일정은 "끝"을 비워 두세요. 내가 추가한 일정은 이 컴퓨터 브라우저에 저장되고, 달력에 초록색으로 보입니다.</p>
   </dialog>
 
   <script src="school.js"></script>
   <script src="data.js"></script>
+  <script src="share.js"></script>
+  <script src="vendor/supabase.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
