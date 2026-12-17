@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>오늘의 대시보드</title>
+  <link rel="stylesheet" href="style.css">
+  <script>
+    // data.js에 오타가 있을 때 몇 번째 줄인지 알려 주기 위한 장치
+    window.__dataError = null;
+    window.addEventListener("error", function (e) {
+      if (e.filename && e.filename.indexOf("data.js") !== -1) {
+        window.__dataError = { line: e.lineno, message: e.message };
+      }
+    });
+  </script>
+</head>
+<body>
+
+  <!-- 1. 상단: 날짜 · 시각 · 지금 몇 교시 -->
+  <header class="top">
+    <div class="today">
+      <div class="school" id="schoolName"></div>
+      <div class="date" id="dateText"></div>
+    </div>
+    <div class="clock" id="clock"></div>
+    <div class="status" id="status">
+      <div class="status-main" id="statusMain"></div>
+      <div class="status-sub" id="statusSub"></div>
+      <div class="status-next" id="statusNext"></div>
+    </div>
+  </header>
+
+  <main class="grid">
+    <!-- 2. 학사일정 2주 달력 -->
+    <section class="card calendar-card">
+      <div class="card-head">
+        <h2>학사일정 <small>· 2주</small></h2>
+        <span class="card-note" id="eventsNote"></span>
+        <button type="button" class="add-ev-btn" id="addEventBtn" title="날짜 칸을 눌러도 추가할 수 있습니다">+ 일정 추가</button>
+      </div>
+      <div class="calendar" id="calendar"></div>
+    </section>
+
+    <!-- 3. 내 시간표 (작게) -->
+    <section class="card tt-card" id="ttCard">
+      <div class="card-head">
+        <h2>내 시간표</h2>
+        <span class="card-note" id="ttNote"></span>
+      </div>
+      <table class="tt" id="timetable"></table>
+    </section>
+
+    <!-- 4. 내 업무 목록 -->
+    <section class="card tasks-card">
+      <div class="card-head">
+        <h2>내 업무</h2>
+        <span class="card-note" id="tasksNote"></span>
+      </div>
+      <form class="task-form" id="taskForm" autocomplete="off">
+        <input type="text" id="taskText" placeholder="새 업무 입력 후 Enter" maxlength="80">
+        <input type="date" id="taskDue" title="마감일 (선택)">
+        <button type="submit">추가</button>
+      </form>
+      <ul class="tasks scroll" id="tasks"></ul>
+    </section>
+
+    <!-- 오늘 급식 -->
+    <section class="card meal-card" id="mealCard">
+      <div class="card-head">
+        <h2>급식</h2>
+        <span class="card-note" id="mealNote"></span>
+      </div>
+      <div class="meal" id="meal"></div>
+    </section>
+  </main>
+
+  <!-- 5. 바로가기 · 6. D-day -->
+  <footer class="bottom">
+    <nav class="shortcuts" id="shortcuts"></nav>
+    <div class="ddays" id="ddays"></div>
+  </footer>
+  <div class="neis-state" id="neisState"></div>
+
+  <!-- 일정 추가 창 -->
+  <dialog class="ev-dialog" id="eventDialog">
+    <div class="ev-head">
+      <h3 id="evHeading">일정 추가</h3>
+      <button type="button" class="ev-x" id="evClose" title="닫기">×</button>
+    </div>
+    <ul class="ev-list" id="evList"></ul>
+    <form class="ev-form" id="evForm" autocomplete="off">
+      <div class="ev-dates">
+        <label>시작 <input type="date" id="evDate" required></label>
+        <span class="ev-tilde">~</span>
+        <label>끝 <input type="date" id="evEnd" title="하루짜리 일정이면 비워 두세요"></label>
+        <label class="ev-skip"><input type="checkbox" id="evSkipWk"> 주말 빼기</label>
+      </div>
+      <div class="ev-row">
+        <input type="text" id="evTitle" placeholder="일정 내용 입력 후 Enter" maxlength="60">
+        <button type="submit">추가</button>
+      </div>
+    </form>
+    <p class="ev-hint">하루짜리 일정은 "끝"을 비워 두세요. 내가 추가한 일정은 이 컴퓨터 브라우저에 저장되고, 달력에 초록색으로 보입니다.</p>
+  </dialog>
+
+  <script src="school.js"></script>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

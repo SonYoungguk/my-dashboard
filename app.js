@@ -1,0 +1,887 @@
+/* =====================================================================
+   대시보드 동작 코드 — 고칠 필요 없습니다. 내 정보는 data.js에서 고치세요.
+   ===================================================================== */
+"use strict";
+
+(function () {
+  const DAYS = ["일", "월", "화", "수", "목", "금", "토"];
+  const $ = (id) => document.getElementById(id);
+
+  /* ---------- data.js 확인 ---------- */
+  if (window.__dataError || typeof SCHOOL === "undefined" || typeof MY === "undefined") {
+    showDataError();
+    return;
+  }
+  const NEIS_CFG = typeof NEIS !== "undefined" ? NEIS : { apiKey: "" };
+  // school.js (학교 공용 자료: 교시 시각, 학사일정, 교사 시간표) — 없어도 동작합니다
+  const SF = typeof SCHOOL_FILE !== "undefined" ? SCHOOL_FILE : {};
+  const FILE_EVENTS = Array.isArray(SF.events) ? SF.events : [];
+
+  /* ---------- 작은 도우미 ---------- */
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+  const pad = (n) => String(n).padStart(2, "0");
+  const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const ymdNeis = (d) => ymd(d).replace(/-/g, "");
+  const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  const diffDays = (from, to) => Math.round((startOfDay(to) - startOfDay(from)) / 86400000);
+  function parseDate(s) {
+    const m = String(s || "").trim().match(/^(\d{4})[-./]?(\d{1,2})[-./]?(\d{1,2})$/);
+    return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
+  }
+  function toMin(s) {
+    const m = String(s || "").match(/(\d{1,2}):(\d{2})/);
+    return m ? +m[1] * 60 + +m[2] : null;
+  }
+  function fmtDur(min) {
+    const total = Math.max(0, Math.ceil(min));
+    if (total < 1) return "1분 미만";
+    const h = Math.floor(total / 60), m = total % 60;
+    if (h === 0) return `${m}분`;
+    return m === 0 ? `${h}시간` : `${h}시간 ${m}분`;
+  }
+  const md = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
+  let uidSeq = 0;
+  const uid = () => Date.now() * 1000 + Math.floor(Math.random() * 900) + (uidSeq++ % 100);   // 겹치지 않는 번호
+
+  /* ---------- 교시 정보 ---------- */
+  const PERIODS = (SF.periods || SCHOOL.periods || [])
+    .map((p) => ({ name: p.name, start: toMin(p.start), end: toMin(p.end), startText: p.start }))
+    .filter((p) => p.start !== null && p.end !== null);
+  const LUNCH_SRC = SF.lunch || SCHOOL.lunch;
+  const LUNCH = LUNCH_SRC ? { start: toMin(LUNCH_SRC.start), end: toMin(LUNCH_SRC.end) } : null;
+
+  // 내 시간표: school.js에서 teacherName과 같은 이름 → 없으면 data.js의 timetable
+  const DAY5 = ["월", "화", "수", "목", "금"];
+  const MY_TT = (() => {
+    const all = SF.timetables || {};
+    const name = String(MY.teacherName || "").trim();
+    const src = all[name] || MY.timetable || null;
+    if (!src) return null;
+    const t = {};
+    DAY5.forEach((d) => { t[d] = PERIODS.map((_, i) => String((src[d] || [])[i] || "").trim()); });
+    return t;
+  })();
+
+  /* ---------- 상태 ---------- */
+  const state = {
+    neisEvents: null,          // 나이스 학사일정
+    mealDays: null,            // 나이스 급식 [{date, meals:[{kind, dishes:[{name, allergy}], cal}]}]
+    mealMsg: "",
+    neisMsg: "",
+  };
+
+  /* =================================================================
+     1. 상단: 날짜 · 시계 · 지금 몇 교시
+     ================================================================= */
+  function nowMinutes(now) {
+    return now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+  }
+
+  // 지금이 어떤 시간인지 계산
+  function currentSlot(now) {
+    const dow = now.getDay();
+    if (dow === 0 || dow === 6) return { type: "weekend" };
+    if (!PERIODS.length) return { type: "none" };
+    const m = nowMinutes(now);
+    if (m < PERIODS[0].start) return { type: "before", next: 0, left: PERIODS[0].start - m };
+    for (let i = 0; i < PERIODS.length; i++) {
+      const p = PERIODS[i];
+      if (m >= p.start && m < p.end) return { type: "class", idx: i, left: p.end - m };
+      const nx = PERIODS[i + 1];
+      if (nx && m >= p.end && m < nx.start) {
+        const isLunch = LUNCH && m >= LUNCH.start && m < LUNCH.end;
+        return { type: isLunch ? "lunch" : "break", next: i + 1, left: nx.start - m };
+      }
+    }
+    return { type: "after" };
+  }
+
+  function todayHolidayTitle(now) {
+    const key = ymd(now);
+    const h = mergedEvents().find((e) => e.date === key && e.holiday);
+    return h ? h.title : null;
+  }
+
+  function renderHeader(now) {
+    $("schoolName").textContent = `${SCHOOL.name || ""} · ${now.getFullYear()}년`;
+    const dateEl = $("dateText");
+    dateEl.textContent = `${now.getMonth() + 1}월 ${now.getDate()}일`;
+    dateEl.appendChild(el("span", "dow", `${DAYS[now.getDay()]}요일`));
+
+    const clock = $("clock");
+    clock.textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    clock.appendChild(el("span", "sec", pad(now.getSeconds())));
+
+    const slot = currentSlot(now);
+    const box = $("status");
+    let main = "", sub = "";
+    const holiday = slot.type !== "weekend" ? todayHolidayTitle(now) : null;
+
+    if (holiday) {
+      main = "오늘은 쉬는 날"; sub = holiday;
+    } else switch (slot.type) {
+      case "weekend": main = "주말"; sub = "편안한 주말 보내세요"; break;
+      case "before":  main = "수업 전"; sub = `${PERIODS[0].name} 시작까지 ${fmtDur(slot.left)}`; break;
+      case "class":   main = `${PERIODS[slot.idx].name} 수업 중`; sub = `끝날 때까지 ${fmtDur(slot.left)}`; break;
+      case "break":   main = "쉬는 시간"; sub = `${PERIODS[slot.next].name} 시작까지 ${fmtDur(slot.left)}`; break;
+      case "lunch":   main = "점심시간"; sub = `${PERIODS[slot.next].name} 시작까지 ${fmtDur(slot.left)}`; break;
+      case "after":   main = "방과 후"; sub = "오늘 수업이 모두 끝났습니다"; break;
+      default:        main = "교시 정보 없음"; sub = "data.js의 periods를 확인하세요";
+    }
+    box.classList.toggle("off", !!holiday || ["weekend", "after", "none"].includes(slot.type));
+    $("statusMain").textContent = main;
+    $("statusSub").textContent = sub;
+
+    // 내 다음 수업 (시간표가 있을 때) / 없으면 오늘 일정
+    const next = $("statusNext");
+    next.textContent = "";
+    if (MY_TT && !holiday && !["weekend", "none", "after"].includes(slot.type)) {
+      const row = MY_TT[DAYS[now.getDay()]] || [];
+      const m = nowMinutes(now);
+      if (slot.type === "class" && row[slot.idx]) {
+        next.append("지금 내 수업 ", el("b", "", row[slot.idx]));
+      } else {
+        const i = PERIODS.findIndex((p, k) => p.start > m && row[k]);
+        if (i === -1) next.textContent = "오늘 남은 내 수업 없음";
+        else next.append("내 다음 수업 ", el("b", "", `${PERIODS[i].name} ${row[i]}`), ` · ${fmtDur(PERIODS[i].start - m)} 후`);
+      }
+      return;
+    }
+    const todays = mergedEvents().filter((e) => e.date === ymd(now) && !e.holiday && !e.minor).map((e) => e.title);
+    if (todays.length) next.append("오늘 일정 ", el("b", "", todays.join(" · ")));
+  }
+
+  /* =================================================================
+     3. 내 시간표 (작게)
+     ================================================================= */
+  function renderTimetable(now) {
+    const card = $("ttCard");
+    if (!MY_TT) {
+      card.querySelector(".card-note").textContent = "";
+      const t = $("timetable");
+      t.textContent = "";
+      const td = el("td", "tt-msg", `school.js에서 '${MY.teacherName || ""}' 선생님 시간표를 찾지 못했습니다. data.js의 teacherName을 시간표에 적힌 이름으로 바꿔 주세요.`);
+      const tr = el("tr"); tr.appendChild(td); t.appendChild(tr);
+      return;
+    }
+    $("ttNote").textContent = MY.teacherName ? `${MY.teacherName} 선생님` : "";
+    const table = $("timetable");
+    table.textContent = "";
+    const dow = now.getDay();
+    const todayIdx = dow >= 1 && dow <= 5 ? dow - 1 : -1;
+    const slot = currentSlot(now);
+    const m = nowMinutes(now);
+    const hr = el("tr");
+    hr.appendChild(el("th"));
+    DAY5.forEach((d, i) => hr.appendChild(el("th", i === todayIdx ? "today" : "", d)));
+    const thead = el("thead"); thead.appendChild(hr); table.appendChild(thead);
+    const tbody = el("tbody");
+    PERIODS.forEach((p, i) => {
+      const tr = el("tr");
+      const isNow = slot.type === "class" && slot.idx === i;
+      tr.appendChild(el("th", isNow ? "now" : "", String(i + 1)));
+      DAY5.forEach((d, k) => {
+        const text = MY_TT[d][i];
+        const cls = [text ? "has" : "empty"];
+        if (k === todayIdx) {
+          cls.push("today");
+          if (isNow) cls.push("now");
+          else if (m >= p.end) cls.push("past");
+        }
+        tr.appendChild(el("td", cls.join(" "), text));
+      });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+  }
+
+  /* =================================================================
+     2. 학교 행사 일정 (오늘부터 14일)
+     ================================================================= */
+  function isHidden(title) {
+    return (SCHOOL.hideEvents || []).some((h) => h && title.includes(h));
+  }
+
+  function mergedEvents() {
+    const list = [];
+    const seen = new Set();
+    const add = (date, title, holiday, src, minor, id) => {
+      title = String(title || "").trim();
+      if (!date || !title || isHidden(title)) return;
+      const key = date + "|" + title.replace(/\s/g, "");
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push({ date, title, holiday: !!holiday, src, minor: !!minor, id });
+    };
+    FILE_EVENTS.forEach((e) => add(e.date, e.title, e.holiday, "file", e.minor));
+    if (!FILE_EVENTS.length || SCHOOL.showNeisEvents) {
+      (state.neisEvents || []).forEach((e) => add(e.date, e.title, e.holiday, "neis"));
+    }
+    (SCHOOL.events || []).forEach((e) => {
+      const d = parseDate(e.date);
+      if (d) add(ymd(d), e.title, e.holiday, "manual");
+    });
+    myEvents.forEach((e) => expandMyEvent(e).forEach((x) => add(x.date, x.title, false, "mine", false, e.id)));
+    return list.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  }
+
+  // 이번 주 월요일부터 2주 (월~일)
+  function calendarStart(now) {
+    const dow = now.getDay();
+    return addDays(now, dow === 0 ? -6 : 1 - dow);
+  }
+
+  function renderCalendar(now) {
+    const box = $("calendar");
+    box.textContent = "";
+    const start = calendarStart(now);
+    ["월", "화", "수", "목", "금", "토", "일"].forEach((d, i) =>
+      box.appendChild(el("div", "cal-dow" + (i === 5 ? " sat" : i === 6 ? " sun" : ""), d)));
+
+    const byDate = new Map();
+    mergedEvents().forEach((e) => {
+      if (!byDate.has(e.date)) byDate.set(e.date, []);
+      byDate.get(e.date).push(e);
+    });
+
+    for (let i = 0; i < 14; i++) {
+      const d = addDays(start, i);
+      const gap = diffDays(now, d);
+      const items = byDate.get(ymd(d)) || [];
+      const cls = ["cal-day"];
+      if (gap === 0) cls.push("today");
+      if (gap < 0) cls.push("past");
+      if (d.getDay() === 6) cls.push("sat");
+      if (d.getDay() === 0) cls.push("sun");
+      if (items.some((e) => e.holiday)) cls.push("off");
+      const cell = el("div", cls.join(" "));
+
+      const head = el("div", "cal-head");
+      const showMonth = i === 0 || d.getDate() === 1;
+      head.appendChild(el("span", "cal-num", showMonth ? `${d.getMonth() + 1}/${d.getDate()}` : String(d.getDate())));
+      if (gap === 0) head.appendChild(el("span", "cal-tag", "오늘"));
+      else if (gap === 1) head.appendChild(el("span", "cal-tag soft", "내일"));
+      cell.appendChild(head);
+
+      items.filter((e) => !e.minor).forEach((e) => {
+        const ev = el("div", "cal-ev" + (e.holiday ? " holiday" : "") + (e.src === "manual" ? " manual" : "") + (e.src === "mine" ? " mine" : ""), e.title);
+        if (e.src === "manual") ev.title = "data.js에 직접 적은 일정";
+        cell.appendChild(ev);
+      });
+      // 매주 반복되는 수업 표시는 날짜 옆에 작게
+      const minors = items.filter((e) => e.minor).map((e) => e.title);
+      if (minors.length) {
+        const mi = el("span", "cal-minor", minors.join(" · "));
+        mi.title = minors.join("\n");
+        head.appendChild(mi);
+      }
+      const dateKey = ymd(d);
+      cell.title = "눌러서 이 날 일정 추가";
+      cell.addEventListener("click", () => openEventDialog(dateKey));
+      box.appendChild(cell);
+    }
+    const end = addDays(start, 13);
+    const srcName = FILE_EVENTS.length ? "학교 학사일정 파일" : state.neisEvents ? "나이스 학사일정" : "";
+    $("eventsNote").textContent = `${md(start)} ~ ${md(end)}` + (srcName ? " · " + srcName : "");
+  }
+
+  /* =================================================================
+     6. D-day
+     ================================================================= */
+  /* =================================================================
+     오늘 급식
+     ================================================================= */
+  function renderMeal(now) {
+    const card = $("mealCard");
+    const show = SCHOOL.showMeal !== false;
+    card.style.display = show ? "" : "none";
+    document.querySelector(".grid").classList.toggle("no-meal", !show);
+    if (!show) return;
+
+    const box = $("meal");
+    box.textContent = "";
+    $("mealNote").textContent = "";
+    if (!String(NEIS_CFG.apiKey || "").trim()) {
+      box.appendChild(el("div", "meal-empty", "data.js에 나이스 인증키를 넣으면 급식이 보입니다."));
+      return;
+    }
+    if (state.mealDays === null) {
+      box.appendChild(el("div", "meal-empty", state.mealMsg || "급식 정보를 불러오는 중…"));
+      return;
+    }
+    const today = ymd(now);
+    const todayMeals = state.mealDays.find((d) => d.date === today);
+    const next = state.mealDays.find((d) => d.date > today);
+
+    const section = (label, sub, day, emptyText) => {
+      const sec = el("div", "meal-day");
+      const h = el("div", "meal-day-head");
+      h.appendChild(el("span", "meal-day-label", label));
+      if (sub) h.appendChild(el("span", "meal-day-sub", sub));
+      if (day) {
+        const cal = day.meals.map((m) => m.cal).filter(Boolean).join(" · ");
+        if (cal) h.appendChild(el("span", "meal-day-cal", cal));
+      }
+      sec.appendChild(h);
+      if (!day) { sec.appendChild(el("div", "meal-empty", emptyText)); return sec; }
+      const many = day.meals.length > 1;
+      day.meals.forEach((m) => {
+        const row = el("div", "meal-row");
+        if (many) row.appendChild(el("span", "meal-kind", m.kind));
+        const dishes = el("div", "meal-dishes");
+        m.dishes.forEach((d) => {
+          const s = el("span", "dish", d.name);
+          if (SCHOOL.showAllergy && d.allergy) s.appendChild(el("span", "alg", d.allergy));
+          dishes.appendChild(s);
+        });
+        row.appendChild(dishes);
+        sec.appendChild(row);
+      });
+      return sec;
+    };
+
+    const dow = now.getDay();
+    box.appendChild(section("오늘", `${md(now)} (${DAYS[dow]})`, todayMeals,
+      dow === 0 || dow === 6 ? "주말에는 급식이 없습니다." : "오늘은 급식 정보가 없습니다."));
+    if (next) {
+      const nd = parseDate(next.date);
+      const label = diffDays(now, nd) === 1 ? "내일" : "다음 급식";
+      box.appendChild(section(label, `${md(nd)} (${DAYS[nd.getDay()]})`, next, ""));
+    } else {
+      box.appendChild(section("내일", "", null, "다음 급식 정보가 아직 없습니다."));
+    }
+  }
+
+  // "쌀밥<br/>된장국 (5.6.13.)<br/>..." → [{name:"된장국", allergy:"5.6.13"}, ...]
+  function parseDishes(text) {
+    return String(text || "")
+      .split(/<br\s*\/?>|\n/i)
+      .map((line) => {
+        let s = line.replace(/<[^>]*>/g, "").trim();
+        let allergy = "";
+        const m = s.match(/\s*\(\s*(\d{1,2}(?:\.\d{1,2})*)\.?\s*\)\s*$/) ||
+                  s.match(/\s+((?:\d{1,2}\.)+\d{0,2})\s*$/);
+        if (m) { allergy = m[1].replace(/\.$/, ""); s = s.slice(0, m.index).trim(); }
+        s = s.replace(/[\s*#.'"]+$/, "").trim();
+        return s ? { name: s, allergy } : null;
+      })
+      .filter(Boolean);
+  }
+
+  // 오늘부터 열흘 치를 받아 오늘 급식과 다음 급식일을 찾습니다.
+  async function loadNeisMeal(school, now) {
+    const from = ymdNeis(now), to = ymdNeis(addDays(now, 10));
+    const r = await cached(`meals:${school.code}:${from}`, 180, () =>
+      neisGet("mealServiceDietInfo", { SD_SCHUL_CODE: school.code, MLSV_FROM_YMD: from, MLSV_TO_YMD: to }));
+    const order = { 조식: 1, 중식: 2, 석식: 3 };
+    const byDate = new Map();
+    r.data.forEach((x) => {
+      const d = parseDate(x.MLSV_YMD);
+      const dishes = parseDishes(x.DDISH_NM);
+      if (!d || !dishes.length) return;
+      const key = ymd(d);
+      if (!byDate.has(key)) byDate.set(key, []);
+      byDate.get(key).push({ kind: String(x.MMEAL_SC_NM || "급식"), dishes, cal: String(x.CAL_INFO || "").trim() });
+    });
+    state.mealDays = [...byDate.entries()]
+      .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+      .map(([date, meals]) => ({ date, meals: meals.sort((a, b) => (order[a.kind] || 9) - (order[b.kind] || 9)) }));
+    return r.from;
+  }
+
+  function renderDdays(now) {
+    const box = $("ddays");
+    box.textContent = "";
+    const today = ymd(now);
+    const items = (SCHOOL.ddays || [])
+      .map((x) => {
+        let date = parseDate(x.date);
+        if (x.findInNeis) {
+          const pool = mergedEvents().concat(state.neisEvents || []);
+          const hit = pool.find((e) => e.date >= today && e.title.includes(x.findInNeis));
+          if (hit) date = parseDate(hit.date);
+        }
+        return date ? { title: x.title, date, gap: diffDays(now, date) } : null;
+      })
+      .filter((x) => x && x.gap >= 0)
+      .sort((a, b) => a.gap - b.gap);
+
+    items.forEach((x, i) => {
+      const card = el("div", "dday" + (i === 0 ? " first" : ""));
+      const label = el("span", "nm", x.title);
+      card.appendChild(label);
+      card.appendChild(el("span", "dt", md(x.date)));
+      card.appendChild(el("span", "cnt", x.gap === 0 ? "D-DAY" : `D-${x.gap}`));
+      box.appendChild(card);
+    });
+  }
+
+  /* =================================================================
+     5. 바로가기
+     ================================================================= */
+  function renderShortcuts() {
+    const nav = $("shortcuts");
+    nav.textContent = "";
+    (MY.shortcuts || []).forEach((s) => {
+      const a = el("a");
+      a.appendChild(el("span", "ic", String(s.name || "?").trim().charAt(0)));
+      a.appendChild(document.createTextNode(s.name));
+      const url = String(s.url || "").trim();
+      if (/^https?:\/\//i.test(url)) {
+        a.href = url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.title = url;
+      } else {
+        a.href = "#";
+        a.className = "disabled";
+        a.title = "data.js의 shortcuts에 주소를 넣어 주세요";
+        a.addEventListener("click", (e) => {
+          e.preventDefault();
+          alert(`'${s.name}' 주소가 아직 없습니다.\ndata.js 파일의 shortcuts 부분에 주소를 넣어 주세요.`);
+        });
+      }
+      nav.appendChild(a);
+    });
+  }
+
+  /* =================================================================
+     4. 내 업무 (브라우저에 저장)
+     ================================================================= */
+  const TASK_KEY = "dashboard.tasks." + (MY.teacherName || "me");
+  const SEED_KEY = TASK_KEY + ".seeded";
+  // 이름을 바꿨을 때 예전 이름으로 저장된 업무를 그대로 가져옵니다.
+  try {
+    if (!localStorage.getItem(TASK_KEY)) {
+      const old = Object.keys(localStorage).filter((k) => /^dashboard\.tasks\.[^.]+$/.test(k) && k !== TASK_KEY);
+      if (old.length === 1) {
+        localStorage.setItem(TASK_KEY, localStorage.getItem(old[0]));
+        localStorage.setItem(SEED_KEY, "1");
+      }
+    }
+  } catch (e) { /* 무시 */ }
+
+  function loadTasks() {
+    try {
+      const raw = localStorage.getItem(TASK_KEY);
+      if (raw) return JSON.parse(raw);
+      if (!localStorage.getItem(SEED_KEY)) {
+        // 처음 열었을 때만 보이는 예시 업무
+        localStorage.setItem(SEED_KEY, "1");
+        const t = new Date();
+        const ex = [
+          { text: "기말고사 문항 검토 제출", due: ymd(addDays(t, 2)) },
+          { text: "방과후 출석부 제출", due: ymd(addDays(t, -1)) },
+          { text: "2학기 세특 입력", due: ymd(addDays(t, 10)) },
+          { text: "학부모 상담 일지 정리 (예시 — 지워도 됩니다)", due: "" },
+        ].map((x, i) => ({ id: Date.now() + i, text: x.text, due: x.due, done: false }));
+        saveTasks(ex);
+        return ex;
+      }
+    } catch (e) { /* 저장소를 쓸 수 없는 경우 */ }
+    return [];
+  }
+  /* =================================================================
+     내가 추가하는 일정 (브라우저에 저장)
+     ================================================================= */
+  const EVENT_KEY = "dashboard.myEvents";
+  function loadMyEvents() {
+    try { return JSON.parse(localStorage.getItem(EVENT_KEY) || "[]"); } catch (e) { return []; }
+  }
+  function saveMyEvents() {
+    try { localStorage.setItem(EVENT_KEY, JSON.stringify(myEvents)); } catch (e) { /* 무시 */ }
+  }
+  let myEvents = loadMyEvents();
+
+  // 여러 날 일정 → 날짜별로 펼치기. 예) 수련회 (1/3), (2/3), (3/3)
+  function expandMyEvent(e) {
+    const start = parseDate(e.date);
+    const end = parseDate(e.end) || start;
+    if (!start) return [];
+    const days = [];
+    for (let d = start, k = 0; d <= end && k < 100; d = addDays(d, 1), k++) {
+      if (e.skipWeekend && (d.getDay() === 0 || d.getDay() === 6)) continue;
+      days.push(ymd(d));
+    }
+    if (days.length <= 1) return days.map((date) => ({ date, title: e.title }));
+    return days.map((date, i) => ({ date, title: `${e.title} (${i + 1}/${days.length})` }));
+  }
+  function spanText(e) {
+    const a = parseDate(e.date), b = parseDate(e.end);
+    return b && b > a ? `${md(a)}~${md(b)}` : "";
+  }
+
+  const dlg = $("eventDialog");
+  function openEventDialog(dateKey) {
+    $("evDate").value = dateKey || ymd(new Date());
+    $("evEnd").value = "";
+    $("evEnd").min = $("evDate").value;
+    $("evSkipWk").checked = false;
+    $("evTitle").value = "";
+    renderDialogList();
+    if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
+    setTimeout(() => $("evTitle").focus(), 0);
+  }
+  function closeEventDialog() {
+    if (typeof dlg.close === "function") dlg.close(); else dlg.removeAttribute("open");
+  }
+  function renderDialogList() {
+    const dateKey = $("evDate").value;
+    const d = parseDate(dateKey);
+    $("evHeading").textContent = d ? `${d.getMonth() + 1}월 ${d.getDate()}일 (${DAYS[d.getDay()]}) 일정` : "일정 추가";
+    const ul = $("evList");
+    ul.textContent = "";
+    const items = mergedEvents().filter((e) => e.date === dateKey);
+    if (!items.length) ul.appendChild(el("li", "ev-none", "이 날은 일정이 없습니다."));
+    items.forEach((e) => {
+      const li = el("li", e.src === "mine" ? "mine" : "");
+      li.appendChild(el("span", "ev-t", e.title));
+      if (e.src === "mine") {
+        const orig = myEvents.find((x) => x.id === e.id);
+        const span = orig ? spanText(orig) : "";
+        if (span) li.appendChild(el("span", "ev-src", span));
+        const del = el("button", "ev-del", span ? "전체 삭제" : "삭제");
+        del.type = "button";
+        del.addEventListener("click", () => {
+          myEvents = myEvents.filter((x) => x.id !== e.id);
+          saveMyEvents();
+          renderDialogList();
+          renderAll(new Date());
+        });
+        li.appendChild(del);
+      } else {
+        li.appendChild(el("span", "ev-src", e.src === "manual" ? "data.js" : "학교"));
+      }
+      ul.appendChild(li);
+    });
+  }
+  $("evDate").addEventListener("change", () => {
+    $("evEnd").min = $("evDate").value;
+    if ($("evEnd").value && $("evEnd").value < $("evDate").value) $("evEnd").value = "";
+    renderDialogList();
+  });
+  $("evForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const title = $("evTitle").value.trim();
+    const date = $("evDate").value;
+    if (!title || !parseDate(date)) { $("evTitle").focus(); return; }
+    let end = $("evEnd").value;
+    if (end && end < date) { alert("끝나는 날이 시작하는 날보다 빠릅니다."); return; }
+    if (end && diffDays(parseDate(date), parseDate(end)) > 90) { alert("여러 날 일정은 90일까지 넣을 수 있습니다."); return; }
+    const item = { id: uid(), date, title };
+    if (end && end > date) { item.end = end; if ($("evSkipWk").checked) item.skipWeekend = true; }
+    myEvents.push(item);
+    $("evEnd").value = "";
+    $("evSkipWk").checked = false;
+    saveMyEvents();
+    $("evTitle").value = "";
+    renderDialogList();
+    renderAll(new Date());
+    $("evTitle").focus();
+  });
+  $("evClose").addEventListener("click", closeEventDialog);
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) closeEventDialog(); });   // 바깥 누르면 닫기
+  $("addEventBtn").addEventListener("click", () => openEventDialog(ymd(new Date())));
+
+  function saveTasks(list) {
+    try { localStorage.setItem(TASK_KEY, JSON.stringify(list)); } catch (e) { /* 무시 */ }
+  }
+  let tasks = loadTasks();
+
+  function renderTasks(now) {
+    const ul = $("tasks");
+    ul.textContent = "";
+    const info = (t) => {
+      const d = parseDate(t.due);
+      return d ? { d, gap: diffDays(now, d) } : null;
+    };
+    const sorted = tasks.slice().sort((a, b) => {
+      if (a.done !== b.done) return a.done ? 1 : -1;
+      const da = info(a), db = info(b);
+      if (da && db) return da.gap - db.gap;
+      if (da) return -1;
+      if (db) return 1;
+      return a.id - b.id;
+    });
+
+    if (!sorted.length) ul.appendChild(el("li", "empty-msg", "등록된 업무가 없습니다. 위 칸에 입력해 보세요."));
+
+    sorted.forEach((t) => {
+      const di = info(t);
+      const cls = [];
+      if (t.done) cls.push("done");
+      else if (di && di.gap < 0) cls.push("over");
+      else if (di && di.gap <= 3) cls.push("soon");
+      const li = el("li", cls.join(" "));
+
+      const cb = el("input");
+      cb.type = "checkbox";
+      cb.checked = !!t.done;
+      cb.id = "task-" + t.id;
+      cb.addEventListener("change", () => {
+        t.done = cb.checked;
+        saveTasks(tasks);
+        renderTasks(new Date());
+      });
+      li.appendChild(cb);
+
+      const text = el("label", "tk-text", t.text);
+      text.htmlFor = cb.id;
+      li.appendChild(text);
+
+      if (di) {
+        let label;
+        if (t.done) label = md(di.d);
+        else if (di.gap < 0) label = `${md(di.d)} · ${-di.gap}일 지남`;
+        else if (di.gap === 0) label = "오늘 마감";
+        else if (di.gap === 1) label = "내일 마감";
+        else label = `${md(di.d)} · D-${di.gap}`;
+        li.appendChild(el("span", "tk-due", label));
+      }
+
+      const del = el("button", "tk-del", "×");
+      del.type = "button";
+      del.title = "삭제";
+      del.addEventListener("click", () => {
+        if (!t.done && !confirm(`'${t.text}' 업무를 삭제할까요?`)) return;
+        tasks = tasks.filter((x) => x.id !== t.id);
+        saveTasks(tasks);
+        renderTasks(new Date());
+      });
+      li.appendChild(del);
+      ul.appendChild(li);
+    });
+
+    const left = tasks.filter((t) => !t.done).length;
+    const urgent = tasks.filter((t) => {
+      const di = info(t);
+      return !t.done && di && di.gap <= 3;
+    }).length;
+    $("tasksNote").textContent = `남은 업무 ${left}개` + (urgent ? ` · 마감 임박 ${urgent}개` : "");
+  }
+
+  $("taskForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = $("taskText").value.trim();
+    if (!text) { $("taskText").focus(); return; }
+    tasks.push({ id: uid(), text, due: $("taskDue").value || "", done: false });
+    saveTasks(tasks);
+    $("taskText").value = "";
+    $("taskDue").value = "";
+    renderTasks(new Date());
+    $("taskText").focus();
+  });
+
+  /* =================================================================
+     나이스(NEIS) 연동
+     ================================================================= */
+  const NEIS_BASE = "https://open.neis.go.kr/hub/";
+  const CACHE_KEY = "dashboard.neis.cache.v1";
+
+  async function neisGet(service, params) {
+    const q = new URLSearchParams(Object.assign({
+      KEY: String(NEIS_CFG.apiKey || "").trim(),
+      Type: "json",
+      pSize: "1000",
+      ATPT_OFCDC_SC_CODE: NEIS_CFG.officeCode || "C10",
+    }, params));
+    let all = [];
+    for (let page = 1; page <= 10; page++) {
+      q.set("pIndex", String(page));
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 10000);
+      let res;
+      try {
+        res = await fetch(NEIS_BASE + service + "?" + q.toString(), { signal: ctrl.signal });
+      } catch (e) {
+        throw new Error(e.name === "AbortError"
+          ? "나이스 서버가 10초 안에 응답하지 않았습니다"
+          : "나이스 서버에 접속하지 못했습니다 (인터넷 연결 또는 학교망 차단 확인)");
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!res.ok) throw new Error("서버 응답 " + res.status);
+      const data = await res.json();
+      if (data.RESULT) {
+        if (data.RESULT.CODE === "INFO-200") return all;          // 자료 없음
+        throw new Error(friendlyNeisError(data.RESULT));
+      }
+      const block = data[service];
+      if (!block || !block[0] || !block[0].head) throw new Error("응답 형식이 예상과 다릅니다");
+      const head = block[0].head;
+      const total = (head[0] && head[0].list_total_count) || 0;
+      const result = head[1] && head[1].RESULT;
+      if (result && result.CODE !== "INFO-000") throw new Error(friendlyNeisError(result));
+      const rows = (block[1] && block[1].row) || [];
+      // 같은 페이지가 되풀이되면 멈춤 (인증키 없는 예시 모드 대비)
+      if (page > 1 && rows.length && JSON.stringify(rows[0]) === JSON.stringify(all[0])) return all;
+      all = all.concat(rows);
+      if (all.length >= total || rows.length === 0) return all;
+    }
+    return all;
+  }
+
+  function friendlyNeisError(r) {
+    const code = r.CODE || "";
+    if (code === "ERROR-290") return "인증키가 맞지 않습니다. data.js의 apiKey에 발급받은 키를 정확히 붙여 넣었는지 확인하세요";
+    if (code === "ERROR-337") return "오늘 나이스 조회 한도를 넘었습니다. 내일 다시 됩니다";
+    return (r.MESSAGE || code) + (code ? ` (${code})` : "");
+  }
+
+  function cacheRead() {
+    try { return JSON.parse(localStorage.getItem(CACHE_KEY) || "{}"); } catch (e) { return {}; }
+  }
+  function cacheWrite(c) {
+    try { localStorage.setItem(CACHE_KEY, JSON.stringify(c)); } catch (e) { /* 무시 */ }
+  }
+  // 한 번 받은 자료는 잠시 저장해 두고, 인터넷이 끊기면 저장된 자료를 씁니다.
+  async function cached(key, maxAgeMin, loader) {
+    const c = cacheRead();
+    const hit = c[key];
+    if (hit && Date.now() - hit.t < maxAgeMin * 60000) return { data: hit.data, from: "cache" };
+    try {
+      const data = await loader();
+      const fresh = cacheRead();
+      Object.keys(fresh).forEach((k) => { if (Date.now() - fresh[k].t > 14 * 86400000) delete fresh[k]; });
+      fresh[key] = { t: Date.now(), data };
+      cacheWrite(fresh);
+      return { data, from: "live" };
+    } catch (e) {
+      if (hit) return { data: hit.data, from: "stale", error: e };
+      throw e;
+    }
+  }
+
+  async function findSchool() {
+    const params = NEIS_CFG.schoolCode ? { SD_SCHUL_CODE: NEIS_CFG.schoolCode } : { SCHUL_NM: SCHOOL.name };
+    const key = "school:" + (NEIS_CFG.officeCode || "C10") + ":" + (NEIS_CFG.schoolCode || SCHOOL.name);
+    const { data } = await cached(key, 60 * 24 * 7, async () => {
+      const rows = await neisGet("schoolInfo", params);
+      if (!rows.length) throw new Error("NOT_FOUND");   // 못 찾은 결과는 저장하지 않음
+      return rows;
+    }).catch((e) => { if (e.message === "NOT_FOUND") return { data: [] }; throw e; });
+    if (!data.length) throw new Error(`'${SCHOOL.name}' 학교를 부산 지역에서 찾지 못했습니다. data.js의 학교 이름을 나이스에 등록된 정식 이름으로 적어 주세요`);
+    let row = data.find((r) => r.SCHUL_NM === SCHOOL.name);
+    if (!row && data.length === 1) row = data[0];
+    if (!row) throw new Error(`'${SCHOOL.name}'(으)로 여러 학교가 찾아졌습니다: ${data.slice(0, 5).map((r) => r.SCHUL_NM).join(", ")} … data.js에 정확한 이름을 적어 주세요`);
+    return { code: row.SD_SCHUL_CODE, kind: row.SCHUL_KND_SC_NM || "", name: row.SCHUL_NM };
+  }
+
+  async function loadNeisEvents(school, now) {
+    const from = ymdNeis(calendarStart(now)), to = ymdNeis(addDays(now, 200));
+    const r = await cached(`events:${school.code}:${from}`, 180, () =>
+      neisGet("SchoolSchedule", { SD_SCHUL_CODE: school.code, AA_FROM_YMD: from, AA_TO_YMD: to }));
+    state.neisEvents = r.data
+      .map((x) => {
+        const d = parseDate(x.AA_YMD);
+        return d ? { date: ymd(d), title: String(x.EVENT_NM || "").trim(), holiday: x.SBTR_DD_SC_NM === "휴업일" || x.SBTR_DD_SC_NM === "공휴일" } : null;
+      })
+      .filter((x) => x && x.title);
+    return r.from;
+  }
+
+  function setNeisMsg(text, bad) {
+    const box = $("neisState");
+    box.textContent = text;
+    box.classList.toggle("bad", !!bad);
+  }
+
+  async function loadNeis() {
+    if (!String(NEIS_CFG.apiKey || "").trim()) {
+      setNeisMsg("나이스 인증키 없음 · data.js에 적은 내용을 보여 주는 중");
+      return;
+    }
+    setNeisMsg("나이스에서 불러오는 중…");
+    const now = new Date();
+    const parts = [];
+    let failed = false;
+    let school;
+    try {
+      school = await findSchool();
+    } catch (e) {
+      setNeisMsg(`나이스 연결 실패: ${e.message} · data.js 내용 표시 중`, true);
+      state.mealMsg = "나이스에 연결하지 못해 급식을 불러오지 못했습니다.";
+      renderMeal(new Date());
+      return;
+    }
+    try {
+      const f = await loadNeisEvents(school, now);
+      const from = ymd(calendarStart(now)), to = ymd(addDays(calendarStart(now), 13));
+      const n = state.neisEvents.filter((e) => e.date >= from && e.date <= to && !isHidden(e.title)).length;
+      parts.push(FILE_EVENTS.length ? "학사일정: 학교 파일 사용" : `학사일정 ✓(2주 ${n}건)` + (f === "stale" ? "(저장본)" : ""));
+    } catch (e) {
+      failed = true;
+      parts.push(`학사일정 ✗(${e.message})`);
+    }
+    if (SCHOOL.showMeal !== false) {
+      try {
+        const f = await loadNeisMeal(school, now);
+        parts.push("급식 ✓" + (f === "stale" ? "(저장본)" : ""));
+      } catch (e) {
+        failed = true;
+        state.mealMsg = "급식 정보를 불러오지 못했습니다.";
+        parts.push(`급식 ✗(${e.message})`);
+      }
+    }
+    const t = new Date();
+    setNeisMsg(`나이스 ${school.name} · ${parts.join(" · ")} · ${pad(t.getHours())}:${pad(t.getMinutes())} 확인`, failed);
+    renderAll(new Date());
+  }
+
+  /* =================================================================
+     화면 그리기 · 매초 갱신
+     ================================================================= */
+  function renderAll(now) {
+    renderTimetable(now);
+    renderHeader(now);
+    renderCalendar(now);
+    renderDdays(now);
+    renderMeal(now);
+    renderTasks(now);
+  }
+
+  const started = new Date();
+  let lastMinuteKey = "";
+  const startDay = ymd(started);
+
+  function tick() {
+    const now = new Date();
+    if (ymd(now) !== startDay) { location.reload(); return; }   // 날짜가 바뀌면 새로고침
+    renderHeader(now);
+    const minuteKey = `${now.getHours()}:${now.getMinutes()}`;
+    if (minuteKey !== lastMinuteKey) {
+      lastMinuteKey = minuteKey;
+      renderTimetable(now);
+    }
+  }
+
+  renderShortcuts();
+  renderAll(started);
+  lastMinuteKey = `${started.getHours()}:${started.getMinutes()}`;
+  setInterval(tick, 1000);
+  loadNeis();
+  setInterval(loadNeis, 3 * 60 * 60 * 1000);   // 3시간마다 나이스 다시 확인
+
+  /* ---------- data.js 오류 안내 ---------- */
+  function showDataError() {
+    const err = window.__dataError;
+    const box = document.createElement("div");
+    box.className = "data-error";
+    const inner = document.createElement("div");
+    const h = document.createElement("h1");
+    h.textContent = "data.js에 오류가 있어요";
+    const p = document.createElement("p");
+    p.textContent = err && err.line
+      ? `data.js의 ${err.line}번째 줄 근처를 확인해 주세요. 큰따옴표(")가 짝이 맞는지, 줄 끝 쉼표(,)가 빠지지 않았는지 보면 대부분 해결됩니다.`
+      : "data.js 파일을 읽지 못했습니다. 방금 고친 부분의 큰따옴표(\")와 쉼표(,)를 확인하거나, data.js가 index.html과 같은 폴더에 있는지 확인해 주세요.";
+    inner.append(h, p);
+    box.appendChild(inner);
+    document.body.appendChild(box);
+  }
+})();
